@@ -390,14 +390,29 @@ function buildWaterfall(
 export function accessCheck(ctx: EnvelopeContext, farTotal: number): { allowed: boolean; reason?: string } {
   const need = highriseAccessRowM(farTotal);
   if (!ctx.roadEdges.length) return { allowed: false, reason: 'No public road frontage: high-rise not allowed (MR 33 ข้อ 2)' };
-  let bestW = 0;
+  // Frontage per road = total length of plot edges on that road (curved frontages are many short edges).
+  const byRoad = new Map<string, { road: Road; len: number }>();
   for (const e of ctx.roadEdges) {
-    const len = edgeFrontage(ctx, e.edgeIndex);
-    if (e.road.publicAccess && e.road.continuity10m !== 'no' && len >= MR33.accessFrontageM) bestW = Math.max(bestW, e.road.rowWidth);
+    const cur = byRoad.get(e.road.id) ?? { road: e.road, len: 0 };
+    cur.len += edgeFrontage(ctx, e.edgeIndex);
+    byRoad.set(e.road.id, cur);
   }
-  if (bestW >= need) return { allowed: true };
-  const w = Math.max(...ctx.roadEdges.map((e) => e.road.rowWidth));
-  return { allowed: false, reason: `Road ROW ${w.toFixed(1)} m < ${need} m: high-rise not allowed (MR 33 ข้อ 2)` };
+  let why = '';
+  for (const { road, len } of byRoad.values()) {
+    if (road.rowWidth < need) why ||= `${road.name} ROW ${road.rowWidth.toFixed(1)} m < ${need} m`;
+    else if (len < MR33.accessFrontageM) why ||= `frontage on ${road.name} ${len.toFixed(1)} m < 12 m`;
+    else if (!road.publicAccess) why ||= `${road.name} is not confirmed open to the public`;
+    else if (road.continuity10m === 'no') why ||= `${road.name} does not stay ≥ 10 m to the next road`;
+    else return { allowed: true };
+  }
+  return { allowed: false, reason: `High-rise not allowed: ${why} (MR 33 ข้อ 2)` };
+}
+
+/** Frontage length per road id (sum of tagged edges). */
+export function frontageByRoad(ctx: EnvelopeContext): Map<string, number> {
+  const m = new Map<string, number>();
+  for (const e of ctx.roadEdges) m.set(e.road.id, (m.get(e.road.id) ?? 0) + edgeFrontage(ctx, e.edgeIndex));
+  return m;
 }
 
 export function edgeFrontage(ctx: EnvelopeContext, i: number): number {
