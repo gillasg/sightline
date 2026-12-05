@@ -11,7 +11,7 @@ export const COLORS = {
   ink: 0x1f1d1a,
   ink2: 0x5e5a53,
   hairline: 0xd9d2c5,
-  fail: 0xa84b3c,
+  fail: 0xb03a2e, // brick: statutory constraint geometry and loss only
   failTint: 0xe9cfc8,
   pass: 0x5e7a55,
   passTint: 0xd5dfcc,
@@ -20,7 +20,9 @@ export const COLORS = {
   ground: 0xf1ece2,
   road: 0xcdc3b1, // ROW strip: distinct from paper ground
   roadAbut: 0xbfb39d, // the plot's own road ROW
-  envelope: 0xb7c6a9, // sage tint: the allowed volume
+  envelope: 0xb7c6a9, // sage tint: the allowed volume (idle)
+  vellum: 0xe6dfd2, // warm stone: what remains while a carve is shown (no red over green)
+  chalk: 0xeeebe5, // pale concrete: the open roof deck
   concept: 0xfdfbf6,
   parking: 0xb2b6b5, // cool flat stone grey: parking floors read as drag
   lobby: 0xddd5c6, // warm stone: ground-floor lobby
@@ -94,6 +96,8 @@ export class ViewMaterials {
   readonly envelopeDim: THREE.MeshStandardMaterial;
   readonly envelopeEdgeDim: THREE.LineBasicMaterial;
   readonly cutawayStrong: THREE.ShaderMaterial;
+  /** Depth pre-pass so the hatch draws only the carve's nearest faces (no stacking). */
+  readonly cutawayDepth: THREE.MeshBasicMaterial;
   readonly cutawayFaint: THREE.ShaderMaterial;
   readonly cutawayEdge: THREE.LineBasicMaterial;
   readonly cutawayEdgeFaint: THREE.LineBasicMaterial;
@@ -141,11 +145,16 @@ export class ViewMaterials {
       opacity: 0.5,
       depthWrite: false,
     });
+    // while a carve is focused the remaining volume goes neutral vellum, not sage:
+    // brick hatch over green reads as brown mud
     this.envelopeDim = this.envelope.clone();
-    this.envelopeDim.opacity = 0.1;
-    this.envelopeEdgeDim = this.envelopeEdge.clone();
-    this.envelopeEdgeDim.opacity = 0.18;
-    this.cutawayStrong = hatchMaterial(0.14, 0.75, 1.2, 1);
+    this.envelopeDim.color = new THREE.Color(COLORS.vellum);
+    this.envelopeDim.opacity = 0.34;
+    this.envelopeEdgeDim = new THREE.LineBasicMaterial({ color: COLORS.ink2, transparent: true, opacity: 0.32, depthWrite: false });
+    // airy drafting overlay: light fill, thin lines, nearest surface only (see cutawayDepth)
+    this.cutawayStrong = hatchMaterial(0.07, 0.5, 1.3, 1);
+    this.cutawayStrong.depthFunc = THREE.LessEqualDepth;
+    this.cutawayDepth = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, side: THREE.DoubleSide });
     this.cutawayFaint = hatchMaterial(0.002, 0.022, 1.0, 0.4);
     this.cutawayFaint.depthWrite = false;
     this.cutawayEdge = new THREE.LineBasicMaterial({
@@ -193,7 +202,7 @@ export class ViewMaterials {
       metalness: 0,
     });
     this.conceptLobby = new THREE.MeshStandardMaterial({ color: COLORS.lobby, roughness: 1, metalness: 0 });
-    this.roofDeck = new THREE.MeshBasicMaterial({ color: COLORS.passTint, side: THREE.DoubleSide });
+    this.roofDeck = new THREE.MeshBasicMaterial({ color: COLORS.chalk, side: THREE.DoubleSide });
     this.roadAbut = new THREE.MeshStandardMaterial({ color: COLORS.roadAbut, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     this.rowEdge = new THREE.LineBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.85 });
     this.farRowEdge = new THREE.LineDashedMaterial({ color: COLORS.fail, dashSize: 2.2, gapSize: 1.2 });

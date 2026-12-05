@@ -105,6 +105,12 @@ export class ConceptLayer {
           this.group.add(deck);
         }
         const outline = multiPolygonContourSegments([{ outer: building.roofDeck, holes: [] }], focus, building.roofZ + 0.08);
+        // drafting cross marks the 10 × 10 m refuge deck (a paved deck, not planting)
+        const d = building.roofDeck;
+        if (d.length === 4) {
+          const P = (q: [number, number]) => new THREE.Vector3(q[0] - focus.x, building.roofZ + 0.08, -(q[1] - focus.y));
+          outline.push([P(d[0] as [number, number]), P(d[2] as [number, number])], [P(d[1] as [number, number]), P(d[3] as [number, number])]);
+        }
         const og = lineSegmentsGeometry(outline);
         if (og) {
           const l = new THREE.LineSegments(og, materials.conceptEdge);

@@ -7,7 +7,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { Cutaway, EngineResult, Regime } from '../contracts/engine';
 import type { RuleId } from '../contracts/rules';
 import type { Focus } from './frame';
-import { extrudePolygons, lineSegmentsGeometry, multiPolygonBounds, multiPolygonContourSegments, planarGeometry } from './geometry';
+import { extrudePolygons, lineSegmentsGeometry, multiPolygonContourSegments, planarGeometry } from './geometry';
 import type { ViewMaterials } from './materials';
 
 export interface CutawayLabel {
@@ -94,6 +94,12 @@ export class EnvelopeLayer {
     for (const c of result.cutaways) {
       const focused = focusRule === c.ruleId;
       if (hasFocus && !focused) continue; // a focused carve stands alone
+      // idle view stays clean: no carve geometry, only a small label on the silhouette edge
+      if (!focused) {
+        const anchor = edgeAnchor(c.bands, focus);
+        if (anchor) this.cutawayLabels.push({ ruleId: c.ruleId, text: c.label, position: anchor });
+        continue;
+      }
       const mat = focused ? materials.cutawayStrong : materials.cutawayFaint;
       const edgeMat = focused ? materials.cutawayEdge : materials.cutawayEdgeFaint;
       const geoms: THREE.BufferGeometry[] = [];
@@ -117,6 +123,9 @@ export class EnvelopeLayer {
       const merged = mergeOrOne(geoms);
       if (!merged) continue;
       merged.computeBoundingSphere();
+      const pre = new THREE.Mesh(merged, materials.cutawayDepth);
+      pre.renderOrder = 6;
+      this.cutGroup.add(pre);
       const mesh = new THREE.Mesh(merged, mat);
       mesh.renderOrder = focused ? 7 : 6;
       mesh.userData.ruleId = c.ruleId;
@@ -140,24 +149,12 @@ export class EnvelopeLayer {
         this.cutGroup.add(lines);
       }
 
-      if (topBand) {
-        const centre = multiPolygonBounds(topBand.area);
-        if (centre) {
-          this.cutawayLabels.push({
-            ruleId: c.ruleId,
-            text: focused ? `${c.label} · −${areaText(c.costM2)}` : c.label,
-            position: new THREE.Vector3(
-              (centre.minX + centre.maxX) / 2 - focus.x,
-              topZ + 1.7,
-              -((centre.minY + centre.maxY) / 2 - focus.y),
-            ),
-          });
-        }
-      }
+      const anchor = edgeAnchor(c.bands, focus);
+      if (anchor) this.cutawayLabels.push({ ruleId: c.ruleId, text: `${c.label} · −${areaText(c.costM2)}`, position: anchor });
     }
   }
 
-  /** Meshes to raycast for cutaway clicks. */
+  /** Meshes to raycast for cutaway clicks (the focused carve only; idle carves are labels). */
   cutawayMeshes(): THREE.Mesh[] {
     const out: THREE.Mesh[] = [];
     this.cutGroup.traverse((o) => {
@@ -178,4 +175,28 @@ function mergeOrOne(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry | null 
   const merged = mergeGeometries(geoms);
   for (const g of geoms) g.dispose();
   return merged;
+}
+
+/**
+ * Label anchor on the carve's outer silhouette: the top-band vertex farthest from
+ * the plot centre, a little above the band, so callouts sit at the edge of the
+ * volume instead of across its middle.
+ */
+function edgeAnchor(bands: Cutaway['bands'], focus: Focus): THREE.Vector3 | null {
+  let top: Cutaway['bands'][number] | null = null;
+  for (const b of bands) if (b.z1 > b.z0 && (!top || b.z1 > top.z1)) top = b;
+  if (!top) return null;
+  let best: [number, number] | null = null;
+  let bestD = -1;
+  for (const poly of top.area) {
+    for (const p of poly.outer) {
+      const d = Math.hypot(p[0] - focus.x, p[1] - focus.y);
+      if (d > bestD) {
+        bestD = d;
+        best = [p[0], p[1]];
+      }
+    }
+  }
+  if (!best) return null;
+  return new THREE.Vector3(best[0] - focus.x, top.z1 + 1.2, -(best[1] - focus.y));
 }

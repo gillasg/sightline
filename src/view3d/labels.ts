@@ -44,15 +44,17 @@ function styleFor(el: HTMLDivElement, variant: LabelVariant, clickable: boolean)
     s.textAlign = 'center';
     s.font = '600 10px/16px Inter, ui-sans-serif, system-ui, sans-serif';
   } else if (variant === 'pin') {
-    s.color = '#A84B3C';
+    s.color = '#B03A2E';
     s.background = 'rgba(251,248,242,0.94)';
-    s.border = '1px solid #A84B3C';
+    s.border = '1px solid #B03A2E';
     s.fontWeight = '600';
   } else {
+    // refined drafting callout: warm paper, 1 px hairline, a small brick dot
     s.color = '#1F1D1A';
-    s.background = 'repeating-linear-gradient(45deg, #E9CFC8 0 1px, rgba(251,248,242,0.92) 1px 6px)';
-    s.border = '1px solid #A84B3C';
-    s.borderLeft = '3px solid #A84B3C';
+    s.background = 'rgba(251,248,242,0.95)';
+    s.border = '1px solid #CFC7B8';
+    s.padding = '1px 6px 1px 5px';
+    s.font = '500 10.5px/1.35 Inter, ui-sans-serif, system-ui, sans-serif';
   }
 }
 
@@ -73,7 +75,13 @@ export class LabelLayer {
 
   add(opts: LabelOptions): HTMLDivElement {
     const el = document.createElement('div');
-    el.textContent = opts.text;
+    if (opts.variant === 'cutaway') {
+      const dot = document.createElement('span');
+      dot.style.cssText = 'display:inline-block;width:5px;height:5px;border-radius:50%;background:#B03A2E;margin-right:5px;vertical-align:1px';
+      el.append(dot, document.createTextNode(opts.text));
+    } else {
+      el.textContent = opts.text;
+    }
     styleFor(el, opts.variant, Boolean(opts.onClick));
     if (opts.onClick) {
       el.addEventListener('pointerdown', (e) => {
