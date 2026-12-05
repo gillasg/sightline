@@ -1,0 +1,173 @@
+/**
+ * Envelope (stacked EnvelopeSlice prisms, never a fake smooth cap) and the
+ * brick-red hatched cutaways that show what each rule removes.
+ */
+import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { Cutaway, EngineResult, Regime } from '../contracts/engine';
+import type { RuleId } from '../contracts/rules';
+import type { Focus } from './frame';
+import { extrudePolygons, lineSegmentsGeometry, multiPolygonBounds, multiPolygonContourSegments, planarGeometry } from './geometry';
+import type { ViewMaterials } from './materials';
+
+export interface CutawayLabel {
+  ruleId: RuleId;
+  text: string;
+  /** THREE-frame position for the HTML label. */
+  position: THREE.Vector3;
+}
+
+export class EnvelopeLayer {
+  readonly group = new THREE.Group();
+  private meshGroup = new THREE.Group();
+  private cutGroup = new THREE.Group();
+  cutawayLabels: CutawayLabel[] = [];
+
+  constructor() {
+    this.group.name = 'envelope';
+    this.group.add(this.meshGroup, this.cutGroup);
+  }
+
+  clear(): void {
+    for (const g of [this.meshGroup, this.cutGroup]) {
+      g.traverse((o) => {
+        const m = o as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+      });
+      g.clear();
+    }
+    this.cutawayLabels = [];
+  }
+
+  setVisible(visible: boolean): void {
+    this.group.visible = visible;
+  }
+
+  rebuild(
+    result: EngineResult | null,
+    regime: Regime,
+    focusRule: RuleId | null,
+    focus: Focus,
+    materials: ViewMaterials,
+  ): void {
+    this.clear();
+    if (!result) return;
+    const envelope = result.envelopes[regime];
+    if (!envelope) return;
+
+    // ---- Envelope: one volume per slice, stepped z0..z1 ------------------
+    const sliceGeoms: THREE.BufferGeometry[] = [];
+    const sliceLines: Array<[THREE.Vector3, THREE.Vector3]> = [];
+    for (const slice of envelope.slices) {
+      if (!(slice.z1 > slice.z0)) continue;
+      const g = extrudePolygons(slice.area, focus, slice.z0, slice.z1);
+      if (g) sliceGeoms.push(g);
+      sliceLines.push(...multiPolygonContourSegments(slice.area, focus, slice.z0));
+      sliceLines.push(...multiPolygonContourSegments(slice.area, focus, slice.z1));
+    }
+    if (sliceGeoms.length > 0) {
+      const merged = mergeOrOne(sliceGeoms);
+      if (merged) {
+        merged.computeBoundingSphere();
+        const mesh = new THREE.Mesh(merged, materials.envelope);
+        mesh.renderOrder = 2;
+        this.meshGroup.add(mesh);
+      }
+    }
+    if (sliceLines.length > 0) {
+      const lineGeo = lineSegmentsGeometry(sliceLines);
+      if (lineGeo) {
+        const lines = new THREE.LineSegments(lineGeo, materials.envelopeEdge);
+        lines.renderOrder = 3;
+        this.meshGroup.add(lines);
+      }
+    }
+
+    // ---- Cutaways: hatched bands, focus rule strong ---------------------
+    for (const c of result.cutaways) {
+      const focused = focusRule === c.ruleId;
+      const mat = focused ? materials.cutawayStrong : materials.cutawayFaint;
+      const edgeMat = focused ? materials.cutawayEdge : materials.cutawayEdgeFaint;
+      const geoms: THREE.BufferGeometry[] = [];
+      const outline: Array<[THREE.Vector3, THREE.Vector3]> = [];
+      let topZ = -Infinity;
+      let topBand: Cutaway['bands'][number] | null = null;
+      let bottomBand: Cutaway['bands'][number] | null = null;
+      for (const band of c.bands) {
+        if (!(band.z1 > band.z0)) continue;
+        const g = extrudePolygons(band.area, focus, band.z0, band.z1, { caps: false });
+        if (g) geoms.push(g);
+        outline.push(...multiPolygonContourSegments(band.area, focus, band.z1));
+        if (band.z0 < (bottomBand?.z0 ?? Infinity)) bottomBand = band;
+        if (band.z1 > topZ) {
+          topZ = band.z1;
+          topBand = band;
+        }
+      }
+      if (bottomBand) outline.push(...multiPolygonContourSegments(bottomBand.area, focus, bottomBand.z0));
+      if (geoms.length === 0) continue;
+      const merged = mergeOrOne(geoms);
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, mat);
+      mesh.renderOrder = focused ? 7 : 6;
+      mesh.userData.ruleId = c.ruleId;
+      this.cutGroup.add(mesh);
+
+      if (topBand) {
+        const capGeo = planarGeometry(topBand.area, focus, topZ + 0.01);
+        if (capGeo) {
+          capGeo.computeBoundingSphere();
+          const cap = new THREE.Mesh(capGeo, mat);
+          cap.renderOrder = focused ? 7 : 6;
+          cap.userData.ruleId = c.ruleId;
+          this.cutGroup.add(cap);
+        }
+      }
+
+      const lineGeo = lineSegmentsGeometry(outline);
+      if (lineGeo) {
+        const lines = new THREE.LineSegments(lineGeo, edgeMat);
+        lines.renderOrder = focused ? 9 : 8;
+        this.cutGroup.add(lines);
+      }
+
+      if (topBand) {
+        const centre = multiPolygonBounds(topBand.area);
+        if (centre) {
+          this.cutawayLabels.push({
+            ruleId: c.ruleId,
+            text: c.label,
+            position: new THREE.Vector3(
+              (centre.minX + centre.maxX) / 2 - focus.x,
+              topZ + 1.7,
+              -((centre.minY + centre.maxY) / 2 - focus.y),
+            ),
+          });
+        }
+      }
+    }
+  }
+
+  /** Meshes to raycast for cutaway clicks. */
+  cutawayMeshes(): THREE.Mesh[] {
+    const out: THREE.Mesh[] = [];
+    this.cutGroup.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) out.push(o as THREE.Mesh);
+    });
+    return out;
+  }
+
+  dispose(): void {
+    this.clear();
+    this.group.removeFromParent();
+  }
+}
+
+function mergeOrOne(geoms: THREE.BufferGeometry[]): THREE.BufferGeometry | null {
+  if (geoms.length === 0) return null;
+  if (geoms.length === 1) return geoms[0];
+  const merged = mergeGeometries(geoms);
+  for (const g of geoms) g.dispose();
+  return merged;
+}
