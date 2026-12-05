@@ -127,7 +127,7 @@ export class PlotLayer {
 
   private makeHandle(kind: 'vertex' | 'mid', index: number, edgeIndex: number, at: Vec2, visualPx: number): HandleInfo {
     const object = new THREE.Group();
-    object.position.set(at[0] - this.focus.x, 0.06, -(at[1] - this.focus.y));
+    object.position.set(at[0] - this.focus.x, 0.15, -(at[1] - this.focus.y));
     const fill = kind === 'vertex' ? this.materials.handleFill : this.materials.handleMidFill;
     const disc = new THREE.Mesh(this.discGeo, fill);
     disc.renderOrder = 20;

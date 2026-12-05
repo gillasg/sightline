@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import type { Ring } from '../contracts/geometry';
 import type {
-  AreaUnit, BuildingType, CheckResult, ConceptKind, EdgeOverride, EngineResult, Regime, Settings,
+  AreaUnit, BuildingType, CheckResult, Concept, ConceptKind, EdgeOverride, EngineResult, Regime, Settings,
 } from '../contracts/engine';
 import type { Interpretations, RuleId } from '../contracts/rules';
 import type { PresetPlot } from '../contracts/site';
@@ -57,6 +57,8 @@ export interface AppState {
   /** Which envelope the 3D view shows in "What's allowed". */
   regimeView: Regime | 'winner';
   selectedConcept: ConceptKind | null;
+  /** The user picked the concept on this plot/type; otherwise the flagship is auto-selected. */
+  conceptPicked: boolean;
   /** Rule tapped in the list/waterfall → its cutaway is highlighted. */
   focusRule: RuleId | null;
   referenceOpen: boolean;
@@ -137,7 +139,7 @@ export const useApp = create<AppState>((set, get) => {
         if (rev < get().rev) return;
         const r = get().result;
         const sel = get().selectedConcept;
-        const keep = sel && concepts.some((c) => c.id === sel && c.status === 'ok') ? sel : concepts.find((c) => c.status === 'ok')?.id ?? null;
+        const keep = get().conceptPicked && sel && concepts.some((c) => c.id === sel && c.status === 'ok') ? sel : flagship(concepts, checks);
         set({ result: r ? { ...r, concepts } : r, checks, conceptsStale: false, selectedConcept: keep });
       },
       onError(_rev, message) {
@@ -165,7 +167,7 @@ export const useApp = create<AppState>((set, get) => {
       .then((fx) => {
         if (get().presetId !== id) return; // user moved on
         const same = fx.input.buildingType === t;
-        set({ result: same ? fx.result : { ...fx.result, concepts: null }, checks: same ? fx.checks : [], site: fx.input.site, plot: fx.input.plot, conceptsStale: true });
+        set({ result: same ? fx.result : { ...fx.result, concepts: null }, checks: same ? fx.checks : [], site: fx.input.site, plot: fx.input.plot, conceptsStale: true, ...(same && fx.result.concepts ? { selectedConcept: flagship(fx.result.concepts, fx.checks) } : {}) });
         bump({});
       })
       .catch(() => bump({}));
@@ -182,7 +184,8 @@ export const useApp = create<AppState>((set, get) => {
     camera: 'perspective',
     sheet: 'peek',
     regimeView: 'winner',
-    selectedConcept: firstOk(initial.result),
+    selectedConcept: initial.result.concepts ? flagship(initial.result.concepts, initial.checks) : firstOk(initial.result),
+    conceptPicked: false,
     focusRule: null,
     referenceOpen: false,
     sun: bangkokToday(),
@@ -207,21 +210,21 @@ export const useApp = create<AppState>((set, get) => {
       b.solve({ rev: st.rev, plot: st.plot, site: { ...st.site, plot: st.plot }, buildingType: st.buildingType, settings: st.settings, overrides: st.overrides });
     },
     setPreset(id) {
-      set({ presetId: id, overrides: [], focusRule: null });
+      set({ presetId: id, overrides: [], focusRule: null, conceptPicked: false });
       showPreset(id, get().buildingType);
     },
     setPlot(plot) {
       const data = get().siteData;
       // baked resolver once the pack is in; nearby-road matcher until then
       const site = data ? resolveSite(plot, data, get().site) : reresolve(plot, get().site, get().roads);
-      bump({ plot, site, presetId: 'custom', flash: null });
+      bump({ plot, site, presetId: 'custom', flash: null, conceptPicked: false });
     },
     setSiteData(d) {
       set({ siteData: d, roads: d.roads });
     },
     setBuildingType(t) {
       const s = defaultSettings(t);
-      bump({ buildingType: t, settings: { ...s, interpretations: get().settings.interpretations, rainBonusPct: get().settings.rainBonusPct, areaUnit: get().settings.areaUnit, rulesOff: get().settings.rulesOff } });
+      bump({ conceptPicked: false, buildingType: t, settings: { ...s, interpretations: get().settings.interpretations, rainBonusPct: get().settings.rainBonusPct, areaUnit: get().settings.areaUnit, rulesOff: get().settings.rulesOff } });
     },
     setSettings(p) {
       bump({ settings: { ...get().settings, ...p } });
@@ -261,7 +264,7 @@ export const useApp = create<AppState>((set, get) => {
       set({ regimeView: r });
     },
     selectConcept(c) {
-      set({ selectedConcept: c });
+      set({ selectedConcept: c, conceptPicked: c !== null });
     },
     setFocusRule(r) {
       set({ focusRule: r });
@@ -294,6 +297,18 @@ export const useApp = create<AppState>((set, get) => {
     },
   };
 });
+
+/** The flagship concept: fully passing first, then the largest floor area. */
+function flagship(concepts: Concept[], checks: CheckResult[]): ConceptKind | null {
+  const score = (c: Concept) => {
+    const k = checks.find((x) => x.conceptId === c.id);
+    const pass = k ? k.pass === k.total : false;
+    return (pass ? 1e9 : 0) + (c.schedule?.gfaTotal ?? 0);
+  };
+  const ok = concepts.filter((c) => c.status === 'ok');
+  if (!ok.length) return null;
+  return ok.reduce((a, b) => (score(b) > score(a) ? b : a)).id;
+}
 
 function firstOk(r: EngineResult): ConceptKind | null {
   return r.concepts?.find((c) => c.status === 'ok')?.id ?? null;

@@ -3,7 +3,7 @@
  * The engine runs in a worker behind the store; nothing here computes law.
  */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { Ring, Vec2 } from '../contracts/geometry';
+import type { Polygon, Ring, Vec2 } from '../contracts/geometry';
 import type { RuleId } from '../contracts/rules';
 import type { ConceptKind } from '../contracts/engine';
 import type { ContextBuilding } from '../contracts/site';
@@ -14,6 +14,8 @@ import { shownRegime, useApp } from './store';
 import { useSection } from './Section';
 import { sectionPoint } from './section';
 import type { SectionCut3D } from '../view3d/sectionLayer';
+import type { StationPin } from '../view3d/siteExtrasLayer';
+import { lineShort, stationNameEn } from './stationNames';
 
 function centroidOf(r: Ring): Vec2 {
   let x = 0;
@@ -58,6 +60,8 @@ export function App() {
   const setFocusRule = useApp((s) => s.setFocusRule);
 
   const [buildings, setBuildings] = useState<ContextBuilding[]>([]);
+  const [water, setWater] = useState<Polygon[]>([]);
+  const stationList = useApp((s) => s.siteData?.stations);
   const dataBase = import.meta.env.BASE_URL;
 
   // context tiles around the plot (250 m baked tiles): centre snapped to a 200 m grid,
@@ -76,6 +80,7 @@ export function App() {
         const out: ContextBuilding[] = [];
         for (const t of tiles) for (const b of t.buildings) if (!seen.has(b.id)) { seen.add(b.id); out.push(b); }
         setBuildings(out);
+        setWater(tiles.flatMap((t) => t.water));
         const recordedBma = out.reduce((n, b) => n + (b.source === 'bma' && !b.estimated ? 1 : 0), 0);
         useApp.getState().setContextHeights({ recordedBma, estimated: out.length - recordedBma });
       })
@@ -154,6 +159,19 @@ export function App() {
     const near = (r: (typeof roads)[number]) => r.centreline.some((p) => Math.abs(p[0] - tileCentre[0]) < 520 && Math.abs(p[1] - tileCentre[1]) < 520);
     return roads.filter(near).map((r) => ({ centreline: r.centreline as Vec2[], width: r.rowWidth }));
   }, [roads, tileCentre]);
+  // nearest rail stations within 1 km of the plot centre (BTS/MRT distance tests read off these)
+  const cx = Math.round(c0[0]);
+  const cy = Math.round(c0[1]);
+  const transitCentre = useMemo<Vec2>(() => [cx, cy], [cx, cy]);
+  const stations = useMemo<StationPin[]>(() => {
+    if (!stationList) return [];
+    return stationList
+      .map((s) => ({ s, d: Math.hypot(s.pos[0] - cx, s.pos[1] - cy) }))
+      .filter((x) => x.d <= 1000)
+      .sort((a, b) => a.d - b.d)
+      .slice(0, 3)
+      .map(({ s, d }) => ({ pos: s.pos, label: `${lineShort(s.line)} ${stationNameEn(s.name)} · ${Math.round(d / 10) * 10} m` }));
+  }, [stationList, cx, cy]);
   const roadEdgeIndices = useMemo(() => site.edges.filter((e) => e.kind === 'road').map((e) => e.edgeIndex), [site.edges]);
   const sunAt = useMemo(() => sunDate(sun.date, sun.minutes), [sun.date, sun.minutes]);
   const { sec } = useSection();
@@ -195,6 +213,9 @@ export function App() {
           camera={camera}
           areaUnit={areaUnit}
           section={section3d}
+          water={water}
+          stations={stations}
+          transitCentre={stations.length ? transitCentre : null}
           onPlotChange={onPlotChange}
           onRefuse={onRefuse}
           onPinClick={onRule}

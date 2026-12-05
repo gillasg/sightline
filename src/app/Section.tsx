@@ -144,7 +144,25 @@ export function SectionView({ sec, conceptName }: { sec: SectionData | null; con
         <line x1={X(sec.setbackS)} x2={X(sec.setbackS)} y1={Y(0)} y2={Y(zMax)} stroke="var(--color-fail)" strokeWidth={0.7} strokeDasharray="3 2" />
         {/* height plane */}
         <line x1={X(sec.farS)} y1={Y(0)} x2={X(planeTopS)} y2={Y(2 * (planeTopS - sec.farS))} stroke="var(--color-fail)" strokeWidth={1} />
-        <text x={X(planeTopS) - 4} y={Y(2 * (planeTopS - sec.farS)) + 12} textAnchor="end" className="smallcaps" fontSize={10.5} fill="var(--color-fail)">2 : 1 sightline</text>
+        {(() => {
+          // label runs along the ray, on its open (road) side, high enough to clear the setback line
+          const zl = Math.min(zMax * 0.72, 2 * (planeTopS - sec.farS) - 4);
+          const sl = sec.farS + zl / 2;
+          const ang = (-Math.atan2(2, 1) * 180) / Math.PI;
+          return (
+            <text
+              x={X(sl)}
+              y={Y(zl)}
+              transform={`rotate(${ang.toFixed(1)} ${X(sl).toFixed(1)} ${Y(zl).toFixed(1)}) translate(0 -4)`}
+              textAnchor="end"
+              className="smallcaps"
+              fontSize={10}
+              fill="var(--color-fail)"
+            >
+              2 : 1 sightline
+            </text>
+          );
+        })()}
         {capY !== null && capY < zMax && (
           <>
             <line x1={X(0)} x2={X(s1)} y1={Y(capY)} y2={Y(capY)} stroke="var(--color-flag)" strokeWidth={0.8} strokeDasharray="5 3" />

@@ -153,3 +153,16 @@ export function KeyValue({
 export function EmptyHint({ children }: { children: ReactNode }) {
   return <p className="py-3 text-[11px] leading-relaxed text-ink-2">{children}</p>;
 }
+
+/** Subdued disclosure for secondary detail ("More details"). */
+export function MoreDetails({ children, label = 'More details', className }: { children: ReactNode; label?: string; className?: string }) {
+  return (
+    <details className={cn('group', className)}>
+      <summary className="sl-focus flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 text-[10px] text-ink-2 hover:text-ink lg:min-h-[24px] [&::-webkit-details-marker]:hidden">
+        <span aria-hidden="true" className="inline-block w-2 text-[9px] transition-transform group-open:rotate-90">›</span>
+        <span className="underline decoration-hairline underline-offset-2">{label}</span>
+      </summary>
+      <div className="mt-2 space-y-5">{children}</div>
+    </details>
+  );
+}

@@ -19,7 +19,7 @@ import {
 } from '../format';
 import { InterpretationSwitch } from '../components/InterpretationSwitch';
 import { RoadChips } from '../components/RoadChips';
-import { Chip, EmptyHint, KeyValue, SectionTitle } from '../components/Primitives';
+import { Chip, EmptyHint, KeyValue, MoreDetails, SectionTitle } from '../components/Primitives';
 
 function RegimeColumn({
   regime,
@@ -63,18 +63,22 @@ function RegimeColumn({
       {!envelope.allowed ? (
         <p className="mt-2 text-[10px] leading-snug text-fail">Not available{envelope.reason ? `: ${envelope.reason}` : ''}</p>
       ) : (
-        <div className="mt-2 space-y-1">
-          <KeyValue label="Max legal GFA" value={formatArea(envelope.maxGfaLegal, unit)} />
-          <KeyValue
-            label="Practical"
-            value={formatAreaPair(envelope.maxGfaPractical, envelope.maxGfaLegal, unit)}
-          />
-          <KeyValue label="Height cap" value={formatLength(envelope.heightCapM)} />
-          <KeyValue
-            label={envelope.fullAtM < envelope.heightCapM - 0.05 ? 'FAR fills at' : 'Floors'}
-            value={envelope.fullAtM < envelope.heightCapM - 0.05 ? `${formatLength(envelope.fullAtM)} · ${formatNumber(envelope.floors)} fl` : formatNumber(envelope.floors)}
-          />
-          <KeyValue label="Footprint cap" value={formatArea(envelope.footprintCapM2, unit)} />
+        <div className="mt-2">
+          {/* headline: the buildable floor area, once */}
+          <div className="num text-[17px] font-medium leading-none tracking-tight text-ink">{formatArea(envelope.maxGfaPractical, unit)}</div>
+          <div className="mt-0.5 text-[9px] leading-tight text-ink-2">
+            floor area you can build
+            {envelope.maxGfaPractical < envelope.maxGfaLegal - 0.5 ? <> · of {formatArea(envelope.maxGfaLegal, unit)} legal</> : null}
+          </div>
+          <div
+            className="num mt-1.5 text-[11px] leading-tight text-ink"
+            title={envelope.fullAtM < envelope.heightCapM - 0.05 ? `FAR is used up at ${formatLength(envelope.fullAtM)}` : undefined}
+          >
+            {formatLength(envelope.fullAtM < envelope.heightCapM - 0.05 ? envelope.fullAtM : envelope.heightCapM)} · {formatNumber(envelope.floors)} floors
+          </div>
+          <div className="num mt-0.5 text-[9px] leading-tight text-ink-2/80">
+            cap {formatLength(envelope.heightCapM)} · footprint ≤ {formatArea(envelope.footprintCapM2, unit)}
+          </div>
         </div>
       )}
     </button>
@@ -131,17 +135,14 @@ function RegimeCompare() {
         )}
       >
         {!highrise.allowed ? (
-          <>High-rise not allowed: {highrise.reason ?? 'the plot does not meet the access test.'}</>
+          <>{highrise.reason ?? 'High-rise not allowed: the plot does not meet the access test.'}</>
         ) : (
           <>
             <span className={cn('num font-medium', delta >= 0 ? 'text-pass' : 'text-fail')}>
               {formatAreaDelta(delta, unit)}
             </span>
             <span className="num text-ink-2"> ({formatRatioDelta(pct)}) </span>
-            by going high.
-            <span className="ml-1 text-[10px] text-ink-2">
-              High-rise {formatArea(highrise.maxGfaPractical, unit)} vs ordinary {formatArea(ordinary.maxGfaPractical, unit)}.
-            </span>
+            more floor area by going high-rise.
           </>
         )}
       </div>
@@ -458,10 +459,11 @@ export function AllowedPanel() {
             <div className="num mt-1 whitespace-nowrap text-[9px] text-ink-2" title="Clean plot in use: net of any road ROW">{formatRaiNganWah(result.plotAreaM2)}</div>
           </div>
           <div className="flex flex-wrap justify-end gap-1">
-            <Chip tone="solid">{zoneLabel}</Chip>
-            {meta.zoneTh ? <Chip title="Thai zone label">{meta.zoneTh}</Chip> : null}
-            <Chip>FAR {Y10.far}</Chip>
-            <Chip>OSR {Y10.osrPct}%</Chip>
+            <Chip tone="solid" title={meta.zoneTh ? `Thai zone label ${meta.zoneTh}` : undefined}>
+              {zoneLabel}
+              {meta.zoneTh ? <span className="ml-1 opacity-70">{meta.zoneTh}</span> : null}
+            </Chip>
+            <Chip title="Floor area ratio · open space ratio (Plan ข้อ 17)">FAR {Y10.far} · OSR {Y10.osrPct}%</Chip>
           </div>
         </div>
         <RoadChips />
@@ -473,7 +475,6 @@ export function AllowedPanel() {
         <Section />
       </section>
       <RuleList />
-      <Waterfall />
 
       <section>
         <SectionTitle hint="our calls, live">Interpretations</SectionTitle>
@@ -487,8 +488,11 @@ export function AllowedPanel() {
         </p>
       </section>
 
-      <RainBonus />
-      <DesignAssumptions />
+      <MoreDetails label="More details · rule waterfall, rain bonus, floor heights">
+        <Waterfall />
+        <RainBonus />
+        <DesignAssumptions />
+      </MoreDetails>
 
       {!result.concepts ? (
         <EmptyHint>Concepts are still solving. The envelope and rules above are already usable.</EmptyHint>

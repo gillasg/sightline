@@ -62,7 +62,7 @@ export function AppShell(props: { viewport?: ReactNode }) {
         </div>
       </div>
 
-      <SunBar />
+      {view === 'map' ? null : <SunBar />}
       <BottomSheet />
       <ReferenceDrawer />
     </div>

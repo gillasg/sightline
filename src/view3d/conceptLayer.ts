@@ -7,7 +7,8 @@ import * as THREE from 'three';
 import type { CheckResult, Concept, ConceptKind, EngineResult, Prism } from '../contracts/engine';
 import type { RuleId } from '../contracts/rules';
 import type { Focus } from './frame';
-import { extrudeRing, floorLineSegments, lineSegmentsGeometry, multiPolygonContourSegments, planarGeometry } from './geometry';
+import {
+  extrudePolygons, extrudeRing, floorLineSegments, lineSegmentsGeometry, multiPolygonContourSegments, planarGeometry } from './geometry';
 import type { ViewMaterials } from './materials';
 
 export interface PinLabel {
@@ -92,6 +93,7 @@ export class ConceptLayer {
     for (const building of concept.design.buildings) {
       for (const prism of building.prisms) {
         this.addPrism(prism, focus, materials, ghost, bodyMat);
+        if (!ghost) this.addParapet(prism, building.prisms, focus, materials);
         if (!ghost) {
           floorPairs.push(...floorLineSegments(prism.footprint.outer, focus, prism.z0, prism.z1, prism.floors, prism.footprint.holes));
         }
@@ -156,6 +158,39 @@ export class ConceptLayer {
     const lines = new THREE.LineSegments(edges, ghost ? materials.cardEdge : materials.conceptEdge);
     lines.renderOrder = ghost ? 3 : 7;
     this.group.add(lines);
+  }
+
+  /**
+   * 0.9 m parapet lip around an exposed roof or terrace edge, so roofs read as
+   * built edges rather than flat blocks. Skipped where the next prism up has the
+   * same footprint (the wall would sit inside it).
+   */
+  private addParapet(prism: Prism, all: Prism[], focus: Focus, materials: ViewMaterials): void {
+    const ringArea = (r: [number, number][] | Prism['footprint']['outer']) => {
+      let a = 0;
+      for (let i = 0; i < r.length; i++) {
+        const p = r[i];
+        const q = r[(i + 1) % r.length];
+        a += p[0] * q[1] - q[0] * p[1];
+      }
+      return Math.abs(a) / 2;
+    };
+    const area = ringArea(prism.footprint.outer);
+    const covered = all.some((o) => o !== prism && Math.abs(o.z0 - prism.z1) < 0.05 && Math.abs(ringArea(o.footprint.outer) - area) < area * 0.01);
+    if (covered) return;
+    const h = 0.9;
+    const wall = extrudePolygons([{ outer: prism.footprint.outer, holes: [] }], focus, prism.z1, prism.z1 + h, { caps: false });
+    if (!wall) return;
+    const mesh = new THREE.Mesh(wall, materials.parapet);
+    mesh.castShadow = true;
+    mesh.renderOrder = 5;
+    this.group.add(mesh);
+    const top = lineSegmentsGeometry(multiPolygonContourSegments([{ outer: prism.footprint.outer, holes: [] }], focus, prism.z1 + h));
+    if (top) {
+      const l = new THREE.LineSegments(top, materials.conceptEdge);
+      l.renderOrder = 7;
+      this.group.add(l);
+    }
   }
 
   private addPins(check: CheckResult | null, focus: Focus, materials: ViewMaterials): void {

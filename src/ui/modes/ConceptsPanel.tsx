@@ -7,12 +7,10 @@ import { buildChecklist } from '../registry';
 import { cn } from '../cn';
 import {
   formatArea,
-  formatAreaPair,
   formatCheckComparison,
   formatCheckStatus,
   formatFar,
   formatLength,
-  formatLengthPair,
   formatNumber,
   formatPercent,
   formatRaiNganWah,
@@ -22,7 +20,7 @@ import {
   scheduleLines,
   shortConceptName,
 } from '../format';
-import { Chip, EmptyHint, KeyValue, SectionTitle } from '../components/Primitives';
+import { Chip, EmptyHint, MoreDetails, SectionTitle } from '../components/Primitives';
 
 function checkFor(checks: CheckResult[], id: Concept['id']): CheckResult | null {
   return checks.find((check) => check.conceptId === id) ?? null;
@@ -82,13 +80,21 @@ function ConceptCard({ concept, selected }: { concept: Concept; selected: boolea
           <Chip tone={check ? 'pass' : 'plain'}>{check ? `${check.pass}/${check.total} pass` : 'ok'}</Chip>
         </div>
       </div>
-      <div className="mt-1.5 grid grid-cols-2 gap-x-3 gap-y-0.5">
-        <KeyValue label="GFA" value={formatAreaPair(schedule.gfaTotal, result.farCap.total, unit)} />
-        <KeyValue label="FAR" value={`${formatFar(schedule.far)} / ${formatFar(Y10.far)}`} />
-        <KeyValue label="Height" value={formatLengthPair(schedule.heightM, envelope.heightCapM)} />
-        <KeyValue label="Floors" value={formatNumber(schedule.floors)} />
-        <KeyValue label="Units" value={formatUnits(schedule.units, schedule.unitsLabel)} />
-        <KeyValue label="Footprint" value={formatArea(schedule.footprintM2, unit)} />
+      {/* three headline numbers, then one subdued line of detail */}
+      <div className="mt-2 grid grid-cols-3 gap-2">
+        {[
+          ['floor area', formatArea(schedule.gfaTotal, unit)],
+          ['height', `${formatLength(schedule.heightM)} · ${formatNumber(schedule.floors)} fl`],
+          [schedule.unitsLabel, formatNumber(schedule.units)],
+        ].map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <div className="num truncate text-[13px] font-medium leading-tight text-ink">{value}</div>
+            <div className="text-[9px] leading-tight text-ink-2">{label}</div>
+          </div>
+        ))}
+      </div>
+      <div className="num mt-1.5 text-[9px] leading-tight text-ink-2/85">
+        FAR {formatFar(schedule.far)} of {formatFar(Y10.far)} · height cap {formatLength(envelope.heightCapM)} · footprint {formatArea(schedule.footprintM2, unit)}
       </div>
     </button>
   );
@@ -298,6 +304,18 @@ export function CompareTable({ concepts, printable = false }: { concepts: Concep
       ))}
     </tr>
   );
+  // the GFA ceiling each scheme answers to: an ordinary building stays under 10,000 m² each
+  // (MR 33 ข้อ 1), so a cluster of n ordinary buildings is capped by n × that or the FAR cap
+  const gfaLimit = (c: Concept) => {
+    const blds = c.design?.buildings ?? [];
+    const regime = blds[0]?.regime ?? result.winner;
+    const farCap = result.farCap.total;
+    if (regime === 'highrise') return { value: result.envelopes.highrise.maxGfaLegal, note: 'high-rise' };
+    const n = Math.max(1, blds.length);
+    const perBldg = result.envelopes.ordinary.maxGfaLegal;
+    if (n === 1) return { value: perBldg, note: '1 bldg < 10,000' };
+    return { value: Math.min(farCap, n * 9_999), note: `${n} × < 10,000 · FAR ${formatNumber(Math.round(farCap))}` };
+  };
   const parkingFloors = (c: Concept) => {
     // storeys, not prisms: a podium prism carries several floors; count each level once
     const levels = new Map<string, number>();
@@ -307,40 +325,14 @@ export function CompareTable({ concepts, printable = false }: { concepts: Concep
     return n;
   };
 
-  return (
-    <section>
-      <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-        <span className="num text-[10px] text-ink">
-          Plot {formatArea(result.plotAreaM2, 'm2')} · {formatRaiNganWah(result.plotAreaM2)}
-        </span>
-        {printable ? (
-          <span className="text-[9px] text-ink-2">Net saleable at {efficiencyPct}% efficiency (assumed)</span>
-        ) : (
-          <label className="flex items-center gap-1 text-[9px] text-flag" title="Net saleable / lettable share of use floor area: an assumption, edit to match your scheme">
-            <span>Efficiency</span>
-            <input
-              type="number"
-              min={40}
-              max={95}
-              step={1}
-              value={efficiencyPct}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                if (Number.isFinite(v) && v >= 40 && v <= 95) setSettings({ efficiencyPct: v });
-              }}
-              aria-label={`Net saleable efficiency for ${buildingType}, percent`}
-              className="num sl-focus h-11 w-12 rounded-[2px] border border-flag/60 bg-panel px-1 text-right text-[11px] text-ink lg:h-6 lg:w-10 lg:text-[10px]"
-            />
-            <span>% · assumed</span>
-          </label>
-        )}
-      </div>
-      <table className="w-full table-fixed border-collapse">
-        <colgroup>
+  const colgroup = (
+    <colgroup>
           <col style={{ width: '27%' }} />
           {concepts.map((concept) => <col key={concept.id} style={{ width: `${73 / Math.max(concepts.length, 1)}%` }} />)}
         </colgroup>
-        <thead>
+  );
+  const head = (
+    <thead>
           <tr>
             <th scope="col" className="pb-1 text-left text-[8px] font-normal text-ink-2" />
             {concepts.map((concept) => (
@@ -356,12 +348,29 @@ export function CompareTable({ concepts, printable = false }: { concepts: Concep
             ))}
           </tr>
         </thead>
-        <tbody>
-          {row('Max legal GFA', (c) => formatArea(result.envelopes[c.design?.buildings[0]?.regime ?? result.winner].maxGfaLegal, unit))}
-          {row('Concept GFA', (c) => formatArea(c.schedule!.gfaTotal, unit), { strong: true })}
+  );
+  const headline = (
+    <>
+          {row('Floor area (GFA)', (c) => formatArea(c.schedule!.gfaTotal, unit), { strong: true })}
+          {row(`Net saleable`, (c) => formatArea(c.schedule!.netM2, unit), { flag: true, strong: true })}
+          {row('Units / keys', (c) => formatUnits(c.schedule!.units, c.schedule!.unitsLabel))}
+          {row('Height · storeys', (c) => `${formatLength(c.schedule!.heightM)} · ${formatNumber(c.schedule!.floors)}`)}
+          {row('Checker', (_c, check) => (check ? <span className={check.pass === check.total ? 'text-pass' : 'text-fail'}>{check.pass}/{check.total} {check.pass === check.total ? 'PASS' : 'FAIL'}</span> : '—'), { strong: true })}
+            </>
+  );
+  const details = (
+    <>
+          {row('GFA limit', (c) => {
+            const lim = gfaLimit(c);
+            return (
+              <>
+                {formatArea(lim.value, unit)}
+                <span className="block font-sans text-[8px] leading-tight text-ink-2">{lim.note}</span>
+              </>
+            );
+          })}
           {row('FAR used', (c) => `${formatFar(c.schedule!.far)} / ${formatFar(result.farCap.total / Math.max(result.plotAreaM2, 1))}`)}
-          {row(`Net saleable · ${efficiencyPct}%`, (c) => formatArea(c.schedule!.netM2, unit), { flag: true, strong: true })}
-          {row('Net / GFA', (c) => formatPercent((c.schedule!.netM2 / Math.max(c.schedule!.gfaTotal, 1)) * 100, 0))}
+          {row('Net as % of GFA', (c) => formatPercent((c.schedule!.netM2 / Math.max(c.schedule!.gfaTotal, 1)) * 100, 0))}
           {row('Parking stalls', (c) => `${formatNumber(c.schedule!.parkingProvided)} / ${formatNumber(c.schedule!.parkingRequired)} req.`)}
           {row('Parking floors', (c) => { const n = parkingFloors(c); return n ? `${n} fl` : 'surface'; })}
           {row('Parking area', (c) => (
@@ -370,14 +379,60 @@ export function CompareTable({ concepts, printable = false }: { concepts: Concep
               <span className="block text-[8px] text-ink-2">{formatPercent((c.schedule!.parkingAreaM2 / Math.max(c.schedule!.gfaTotal, 1)) * 100, 0)} of GFA</span>
             </>
           ))}
-          {row('Units / keys', (c) => formatUnits(c.schedule!.units, c.schedule!.unitsLabel))}
-          {row('Height · storeys', (c) => `${formatLength(c.schedule!.heightM)} · ${formatNumber(c.schedule!.floors)}`)}
           {row('Tightest check', (c, check) => <span className="font-sans text-[8px] leading-tight text-ink-2">{tightestCheck(check, c)}</span>)}
-          {row('Checker', (_c, check) => (check ? <span className={check.pass === check.total ? 'text-pass' : 'text-fail'}>{check.pass}/{check.total} {check.pass === check.total ? 'PASS' : 'FAIL'}</span> : '—'), { strong: true })}
+    </>
+  );
+
+  return (
+    <section>
+      <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+        <span className="num text-[10px] text-ink">
+          Plot {formatArea(result.plotAreaM2, 'm2')} · {formatRaiNganWah(result.plotAreaM2)}
+        </span>
+        {printable ? (
+          <span className="text-[9px] text-ink-2">Net saleable = {efficiencyPct}% of use floors, excluding parking, lobby and plant (assumed)</span>
+        ) : (
+          <label className="flex items-center gap-1 text-[9px] text-flag" title="Net saleable / lettable share of use floor area: an assumption, edit to match your scheme">
+            <span>Saleable efficiency</span>
+            <input
+              type="number"
+              min={40}
+              max={95}
+              step={1}
+              value={efficiencyPct}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v) && v >= 40 && v <= 95) setSettings({ efficiencyPct: v });
+              }}
+              aria-label={`Net saleable efficiency for ${buildingType}, percent`}
+              className="num sl-focus h-11 w-12 rounded-[2px] border border-flag/60 bg-panel px-1 text-right text-[11px] text-ink lg:h-6 lg:w-10 lg:text-[10px]"
+            />
+            <span>% of use floors · assumed</span>
+          </label>
+        )}
+      </div>
+      <table className="w-full table-fixed border-collapse">
+        {colgroup}
+        {head}
+        <tbody>
+          {headline}
         </tbody>
       </table>
+      {printable ? (
+        <table className="w-full table-fixed border-collapse">
+          {colgroup}
+          <tbody>{details}</tbody>
+        </table>
+      ) : (
+        <MoreDetails className="mt-1" label="More details · GFA limit, FAR, parking, tightest check">
+          <table className="w-full table-fixed border-collapse">
+            {colgroup}
+            <tbody>{details}</tbody>
+          </table>
+        </MoreDetails>
+      )}
       <p className="mt-1 text-[9px] leading-snug text-ink-2">
-        Parking area counts in GFA. Tightest check = the passing rule closest to its limit, as measured by the independent checker. Ochre = assumed input.
+        Net saleable = efficiency × use floors (parking, lobby and plant excluded). Parking area counts in GFA. Tightest check = the passing rule closest to its limit, as measured by the independent checker. Ochre = assumed input.
       </p>
     </section>
   );

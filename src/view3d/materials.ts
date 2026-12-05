@@ -16,8 +16,8 @@ export const COLORS = {
   pass: 0x5e7a55,
   passTint: 0xd5dfcc,
   flag: 0xb08a3e,
-  card: 0xe8e3d9,
-  ground: 0xf1ece2,
+  card: 0xe2dccf, // context: neutral card, a step greyer than the basswood concept
+  ground: 0xf2ede4, // light architectural paper: the model pops off it
   road: 0xcdc3b1, // ROW strip: distinct from paper ground
   roadAbut: 0xbfb39d, // the plot's own road ROW
   envelope: 0xb7c6a9, // sage tint: the allowed volume (idle)
@@ -113,6 +113,7 @@ export class ViewMaterials {
   readonly concept: THREE.MeshStandardMaterial;
   readonly conceptParking: THREE.MeshStandardMaterial;
   readonly conceptLobby: THREE.MeshStandardMaterial;
+  readonly parapet: THREE.MeshStandardMaterial;
   readonly roofDeck: THREE.MeshBasicMaterial;
   /** Plot-side ROW boundary (site-plan ink line). */
   readonly rowEdge: THREE.LineBasicMaterial;
@@ -171,26 +172,18 @@ export class ViewMaterials {
     this.cardEdge = new THREE.LineBasicMaterial({
       color: COLORS.ink,
       transparent: true,
-      opacity: 0.32,
+      opacity: 0.42,
       depthWrite: false,
     });
     this.ground = new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1, metalness: 0 });
     this.road = new THREE.MeshStandardMaterial({ color: COLORS.road, roughness: 1, metalness: 0 });
     this.plotInk = new THREE.MeshBasicMaterial({ color: COLORS.ink });
     this.plotHairline = new THREE.MeshBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.55 });
-    this.handleFill = new THREE.MeshBasicMaterial({
-      color: COLORS.panel,
-      transparent: true,
-      opacity: 0.98,
-      depthTest: false,
-    });
-    this.handleMidFill = new THREE.MeshBasicMaterial({
-      color: COLORS.paper,
-      transparent: true,
-      opacity: 0.85,
-      depthTest: false,
-    });
-    this.handleEdge = new THREE.MeshBasicMaterial({ color: COLORS.ink, depthTest: false });
+    // handles are ground objects: opaque and depth-tested, so the translucent envelope and
+    // nearby buildings sit in front of them (no polka dots shining through the volume)
+    this.handleFill = new THREE.MeshBasicMaterial({ color: COLORS.panel });
+    this.handleMidFill = new THREE.MeshBasicMaterial({ color: COLORS.paper });
+    this.handleEdge = new THREE.MeshBasicMaterial({ color: COLORS.ink });
     this.concept = new THREE.MeshStandardMaterial({
       color: COLORS.basswood,
       roughness: 0.9,
@@ -202,6 +195,7 @@ export class ViewMaterials {
       metalness: 0,
     });
     this.conceptLobby = new THREE.MeshStandardMaterial({ color: COLORS.lobby, roughness: 1, metalness: 0 });
+    this.parapet = new THREE.MeshStandardMaterial({ color: COLORS.basswood, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
     this.roofDeck = new THREE.MeshBasicMaterial({ color: COLORS.chalk, side: THREE.DoubleSide });
     this.roadAbut = new THREE.MeshStandardMaterial({ color: COLORS.roadAbut, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     this.rowEdge = new THREE.LineBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.85 });

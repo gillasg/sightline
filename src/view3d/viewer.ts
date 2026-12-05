@@ -9,7 +9,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import type { ContextBuilding } from '../contracts/site';
 import type { CheckResult, ConceptKind, EngineResult, Regime } from '../contracts/engine';
-import type { Ring, Vec2 } from '../contracts/geometry';
+import type { Polygon, Ring, Vec2 } from '../contracts/geometry';
 import type { RuleId } from '../contracts/rules';
 import type { Focus } from './frame';
 import { ringCentroid } from './frame';
@@ -31,6 +31,7 @@ import { PlotLayer } from './plotLayer';
 import { LabelLayer, type SafeInsets } from './labels';
 import { RoadEdgeLayer } from './roadEdgeLayer';
 import { SectionLayer, type SectionCut3D } from './sectionLayer';
+import { SiteExtrasLayer, type StationPin } from './siteExtrasLayer';
 import { nearestHandle, HANDLE_HIT_RADIUS_PX } from './handles';
 
 export interface ViewerOptions {
@@ -66,6 +67,10 @@ export interface Viewer {
   setSafeInsets(i: SafeInsets): void;
   setAreaUnit(u: 'm2' | 'sqwah' | 'sqft'): void;
   setSection(cut: SectionCut3D | null): void;
+  /** Canals / water polygons and nearby rail stations (with the plot centre for the 500 m ring). */
+  setSiteExtras(water: Polygon[], stations: StationPin[], centre: Vec2 | null): void;
+  /** One-shot camera preset: iso (axonometric-style three-quarter), street (eye level from the frontage), top (plan). */
+  setViewPreset(kind: 'iso' | 'street' | 'top'): void;
   stats(): ViewerStats;
   dispose(): void;
 }
@@ -88,12 +93,13 @@ const DEFAULT_DIR = new THREE.Vector3(-0.58, 0.95, -0.62).normalize();
 // "Day" is the paper-study baseline; "dusk" is a restrained evening read:
 // a lower, warmer key light and a cooler, dimmer hemisphere, with a slightly
 // darker ground tint. No bloom, no gradients, no sky — just light colours.
+// warm cream key sun, cool sky / warm ground bounce: lit faces glow cream, shaded faces read cool stone
 const DAY_LIGHT = {
-  sun: 0xfff2dd,
-  sunIntensity: 1.9,
-  hemiSky: 0xfffdf6,
-  hemiGround: 0xd9d1c3,
-  hemiIntensity: 0.85,
+  sun: 0xfff3dc,
+  sunIntensity: 2.3,
+  hemiSky: 0xdce6f2,
+  hemiGround: 0xc8bfa9,
+  hemiIntensity: 1.15,
 } as const;
 
 const DUSK_LIGHT = {
@@ -129,6 +135,10 @@ class ViewerImpl implements Viewer {
   private sectionLayer = new SectionLayer();
   private sectionCut: SectionCut3D | null = null;
   private markLabels: LabelLayer;
+  private extraLabels: LabelLayer;
+  private measureLabels: LabelLayer;
+  private extras = new SiteExtrasLayer();
+  private extrasData: { water: Polygon[]; stations: StationPin[]; centre: Vec2 | null } = { water: [], stations: [], centre: null };
   private envelopeLayer = new EnvelopeLayer();
   private conceptLayer = new ConceptLayer();
   private plotLayer: PlotLayer;
@@ -212,6 +222,9 @@ class ViewerImpl implements Viewer {
     this.renderer.setClearColor(new THREE.Color(COLORS.paper), 1);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // filmic tone mapping (zero-cost, no post-processing passes)
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     const canvas = this.renderer.domElement;
     canvas.style.display = 'block';
     canvas.style.width = '100%';
@@ -220,6 +233,8 @@ class ViewerImpl implements Viewer {
     container.appendChild(canvas);
 
     this.scene.background = new THREE.Color(COLORS.paper);
+    // the city dissolves into the paper towards the far tile edge
+    this.scene.fog = new THREE.Fog(COLORS.paper, 380, 720);
 
     const aspect = width / height;
     this.perspective = new THREE.PerspectiveCamera(30, aspect, 0.5, 9000);
@@ -268,6 +283,7 @@ class ViewerImpl implements Viewer {
 
     this.plotLayer = new PlotLayer(this.materials);
     this.scene.add(
+      this.extras.group,
       this.roadEdgeLayer.group,
       this.sectionLayer.group,
       this.ghostLayer.group,
@@ -279,6 +295,8 @@ class ViewerImpl implements Viewer {
 
     this.labels = new LabelLayer(container);
     this.markLabels = new LabelLayer(container);
+    this.extraLabels = new LabelLayer(container);
+    this.measureLabels = new LabelLayer(container);
     this.setSun(new Date());
     this.setCamera('perspective');
 
@@ -366,6 +384,7 @@ class ViewerImpl implements Viewer {
       this.ghostIds = new Set();
       this.rebuildEnvelope();
       this.rebuildConcepts();
+      this.rebuildExtras();
     }
     this.refreshGhosts();
     if (first || refocus) {
@@ -518,6 +537,79 @@ class ViewerImpl implements Viewer {
     this.invalidate();
   }
 
+  setSiteExtras(water: Polygon[], stations: StationPin[], centre: Vec2 | null): void {
+    if (this.disposed) return;
+    this.extrasData = { water, stations, centre };
+    this.rebuildExtras();
+    this.invalidate();
+  }
+
+  private rebuildExtras(): void {
+    const { water, stations, centre } = this.extrasData;
+    this.extras.setWater(water, this.focus);
+    this.extras.setStations(stations, centre, this.focus);
+    this.extraLabels.clear();
+    for (const a of this.extras.anchors) this.extraLabels.add({ text: a.text, position: a.position, variant: 'station', edge: a.edge });
+  }
+
+  setViewPreset(kind: 'iso' | 'street' | 'top'): void {
+    if (this.disposed) return;
+    const { cx, cz, radius, height } = this.fit();
+    const camera = this.activeCamera();
+    this.userMoved = true;
+    if (kind === 'street') {
+      // eye level (1.6 m) across the road from the frontage, looking back at the plot
+      let dx = DEFAULT_DIR.x;
+      let dz = DEFAULT_DIR.z;
+      const ring = this.plotRing;
+      const e = this.roadEdgeIndices[0];
+      if (ring && e !== undefined && ring.length > 2) {
+        const a = ring[e];
+        const b = ring[(e + 1) % ring.length];
+        const mx = (a[0] + b[0]) / 2 - this.focus.x;
+        const mz = -((a[1] + b[1]) / 2 - this.focus.y);
+        const L = Math.hypot(mx - cx, mz - cz);
+        if (L > 1) {
+          dx = (mx - cx) / L;
+          dz = (mz - cz) / L;
+        }
+      }
+      const L0 = Math.hypot(dx, dz) || 1;
+      // far enough back that the full height fits a 30° field of view, with sky above
+      const topH = Math.min(height, 160);
+      const dist = Math.max(70, radius * 2.6, topH * 3.2);
+      const target = new THREE.Vector3(cx, Math.max(topH * 0.4, 6), cz);
+      camera.position.set(cx + (dx / L0) * dist, 1.6, cz + (dz / L0) * dist);
+      camera.up.set(0, 1, 0);
+      camera.lookAt(target);
+      this.controls.target.copy(target);
+      if (this.cameraKind === 'axonometric') {
+        this.orthoHalfHeight = Math.max(20, height * 0.75);
+        this.updateOrthoFrustum();
+      }
+      this.controls.update();
+      this.invalidate();
+      return;
+    }
+    const dir = kind === 'top' ? new THREE.Vector3(0.0, 1, -0.06).normalize() : DEFAULT_DIR.clone();
+    camera.position.copy(this.controls.target).addScaledVector(dir, Math.max(60, camera.position.distanceTo(this.controls.target)));
+    this.frame();
+  }
+
+  /** Live lengths of the two edges meeting the dragged vertex. */
+  private showDragLengths(ring: Ring, index: number): void {
+    this.measureLabels.clear();
+    const n = ring.length;
+    for (const [i, j] of [[(index - 1 + n) % n, index], [index, (index + 1) % n]]) {
+      const a = ring[i];
+      const b = ring[j];
+      const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (len < 0.5) continue;
+      const pos = new THREE.Vector3((a[0] + b[0]) / 2 - this.focus.x, 0.6, -((a[1] + b[1]) / 2 - this.focus.y));
+      this.measureLabels.add({ text: `${len.toFixed(1)} m`, position: pos, variant: 'measure' });
+    }
+  }
+
   /** Screen areas covered by UI chrome; labels stay clear of them. */
   setSection(cut: SectionCut3D | null): void {
     this.sectionCut = cut;
@@ -643,7 +735,8 @@ class ViewerImpl implements Viewer {
     if (sig === this.ghostSig) return;
     this.ghostSig = sig;
     this.ghostIds = new Set(overlaps.map((b) => b.id));
-    this.ghostLayer.rebuild(overlaps, this.focus, this.materials);
+    // the parcel is cleared for redevelopment: overlapping buildings are dropped, not ghosted
+    this.ghostLayer.rebuild([], this.focus, this.materials);
     this.rebuildContext();
   }
 
@@ -679,6 +772,7 @@ class ViewerImpl implements Viewer {
           text: c.text,
           position: c.position,
           variant: 'cutaway',
+          leader: true,
           onClick: () => this.opts.onCutawayClick?.(c.ruleId),
         });
       }
@@ -688,6 +782,7 @@ class ViewerImpl implements Viewer {
           text: p.text,
           position: p.position,
           variant: 'pin',
+          leader: true,
           onClick: () => this.opts.onPinClick?.(p.ruleId),
         });
       }
@@ -734,10 +829,19 @@ class ViewerImpl implements Viewer {
 
     const camera = this.activeCamera();
     camera.updateMatrixWorld();
+    // fog is measured from the camera: keep it ~380–720 m beyond the focus at any zoom or projection
+    const fog = this.scene.fog as THREE.Fog | null;
+    if (fog) {
+      const d = camera.position.distanceTo(this.controls.target);
+      fog.near = d + 380;
+      fog.far = d + 720;
+    }
     this.plotLayer.updateScale(camera, this.height);
     this.renderer.render(this.scene, camera);
     this.labels.layout(camera, this.width, this.height, this.safeInsets);
     this.markLabels.layout(camera, this.width, this.height, this.safeInsets);
+    this.extraLabels.layout(camera, this.width, this.height, this.safeInsets);
+    this.measureLabels.layout(camera, this.width, this.height, this.safeInsets);
 
     const t = performance.now();
     this.renderTimes.push(t);
@@ -824,6 +928,7 @@ class ViewerImpl implements Viewer {
       startedAt: performance.now(),
     };
     this.plotLayer.setRing(ring, this.roadEdgeIndices, this.focus);
+    this.showDragLengths(ring, index);
     if (hit.kind === 'mid') this.pendingPlot = ring;
     this.controls.enabled = false;
     try {
@@ -862,6 +967,7 @@ class ViewerImpl implements Viewer {
     this.drag.lastValid = next;
     this.drag.moved = true;
     this.plotLayer.setRing(next, this.roadEdgeIndices, this.focus);
+    this.showDragLengths(next, this.drag.index);
     this.pendingPlot = next;
     this.invalidate();
   }
@@ -875,6 +981,7 @@ class ViewerImpl implements Viewer {
     if (this.drag && e.pointerId === this.drag.pointerId) {
       const drag = this.drag;
       this.drag = null;
+      this.measureLabels.clear();
       this.controls.enabled = true;
       this.renderer.domElement.style.cursor = '';
       this.pendingPlot = null;
@@ -923,6 +1030,7 @@ class ViewerImpl implements Viewer {
     if (!this.drag) return;
     const drag = this.drag;
     this.drag = null;
+    this.measureLabels.clear();
     this.pendingPlot = null;
     this.controls.enabled = true;
     this.renderer.domElement.style.cursor = '';
@@ -949,6 +1057,9 @@ class ViewerImpl implements Viewer {
     this.controls.removeEventListener('change', this.onControlsChange);
     this.controls.dispose();
     this.labels.dispose();
+    this.extraLabels.dispose();
+    this.measureLabels.dispose();
+    this.extras.dispose();
     this.markLabels.dispose();
     this.sectionLayer.dispose();
     this.context?.dispose();

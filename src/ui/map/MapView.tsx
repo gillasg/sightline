@@ -122,6 +122,22 @@ function distance(a: Vec2, b: Vec2): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1]);
 }
 
+function ToolButton({ children, onClick, disabled, strong }: { children: React.ReactNode; onClick: () => void; disabled?: boolean; strong?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={cn(
+        'sl-focus inline-flex min-h-[44px] items-center rounded-[2px] border px-2.5 text-[11px] disabled:opacity-40 lg:min-h-[28px]',
+        strong ? 'border-ink bg-ink text-panel' : 'border-hairline bg-panel text-ink hover:bg-card/60',
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 export default function MapView() {
   const plot = useApp((s) => s.plot);
   const setPlot = useApp((s) => s.setPlot);
@@ -166,6 +182,36 @@ export default function MapView() {
   useEffect(() => {
     finishRef.current = finish;
   }, [finish]);
+
+  const undo = useCallback(() => {
+    verticesRef.current = verticesRef.current.slice(0, -1);
+    setVertexCount(verticesRef.current.length);
+    setDrawVersion((v) => v + 1);
+  }, []);
+  const clear = useCallback(() => {
+    verticesRef.current = [];
+    setVertexCount(0);
+    setHint(null);
+    setDrawVersion((v) => v + 1);
+  }, []);
+  const start = useCallback(() => {
+    verticesRef.current = [];
+    setVertexCount(0);
+    setHint(null);
+    setDrawing(true);
+    setDrawVersion((v) => v + 1);
+  }, []);
+  // keep the tools below the top bar and any notice banner
+  const [topInset, setTopInset] = useState(76);
+  useEffect(() => {
+    const measure = () => {
+      const el = document.querySelector('[data-chrome="top"]');
+      if (el) setTopInset(Math.round(el.getBoundingClientRect().bottom));
+    };
+    measure();
+    const id = window.setInterval(measure, 500);
+    return () => window.clearInterval(id);
+  }, []);
 
   const cancel = useCallback(() => {
     setDrawing(false);
@@ -232,13 +278,13 @@ export default function MapView() {
         id: 'zones-fill',
         type: 'fill',
         source: 'zones',
-        paint: { 'fill-color': '#8A6D3B', 'fill-opacity': 0.07 },
+        paint: { 'fill-color': '#B08A3E', 'fill-opacity': 0.09 },
       });
       map.addLayer({
         id: 'zones-line',
         type: 'line',
         source: 'zones',
-        paint: { 'line-color': '#8A6D3B', 'line-width': 0.75, 'line-opacity': 0.35 },
+        paint: { 'line-color': '#8A6D3B', 'line-width': 1.25, 'line-opacity': 0.75, 'line-dasharray': [3, 1.5] },
       });
 
       void fetch(`${import.meta.env.BASE_URL}data/zones.json`)
@@ -253,6 +299,8 @@ export default function MapView() {
       if (bounds.isEmpty() === false) map.fitBounds(bounds, { padding: 64, maxZoom: 18, duration: 0 });
       setReady(true);
       setMapError(null);
+      // "Draw my own…" lands straight in drawing mode
+      if (useApp.getState().presetId === 'custom') setDrawing(true);
     });
 
     map.on('error', (event) => {
@@ -327,42 +375,41 @@ export default function MapView() {
     <div className="absolute inset-0 z-[2]">
       <div ref={containerRef} className="h-full w-full" aria-label="2D locator map" />
 
-      <div className="sl-map-tools pointer-events-auto absolute left-3 z-[3] flex max-w-[calc(100%-24px)] flex-col gap-1.5">
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span className="smallcaps rounded-[2px] border border-hairline bg-panel px-2 py-1 text-[9px] text-ink-2">
-            2D locator · zone Y.10
-          </span>
-          <button
-            type="button"
-            onClick={() => {
-              if (drawing) {
-                cancel();
-              } else {
-                setDrawing(true);
-                setHint('Click to place vertices. Double-click or click the first vertex to close. Esc cancels.');
-              }
-            }}
-            className={cn(
-              'sl-focus inline-flex min-h-[44px] items-center rounded-[2px] border px-2 py-1 text-[10px] lg:min-h-0',
-              drawing ? 'border-ink bg-ink text-panel' : 'border-hairline bg-panel text-ink hover:bg-card/60',
-            )}
-          >
-            {drawing ? 'Cancel draw' : 'Draw plot'}
-          </button>
-          {drawing && vertexCount >= 3 ? (
-            <button
-              type="button"
-              onClick={finish}
-              className="sl-focus inline-flex min-h-[44px] items-center rounded-[2px] border border-ink bg-ink px-2 py-1 text-[10px] text-panel lg:min-h-0"
-            >
-              Close plot · {vertexCount} vertices
-            </button>
-          ) : null}
-        </div>
-        <span className="w-fit rounded-[2px] bg-panel/90 px-1.5 py-0.5 text-[8px] text-ink-2">
-          © OpenFreeMap · OpenStreetMap (ODbL)
-        </span>
+      <div
+        className="pointer-events-auto absolute left-3 z-[3] flex max-w-[calc(100%-24px)] flex-col gap-1.5 lg:max-w-[calc(100%-424px)]"
+        style={{ top: topInset + 10 }}
+      >
+        {drawing ? (
+          <>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded-[2px] border border-ink bg-panel px-2.5 py-1.5 text-[11px] leading-snug text-ink">
+                Click corners inside <span className="text-flag">Y.10</span> · double-click to close
+                <span className="num ml-1.5 text-ink-2">{vertexCount} placed</span>
+              </span>
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <ToolButton onClick={undo} disabled={vertexCount === 0}>Undo</ToolButton>
+              <ToolButton onClick={clear} disabled={vertexCount === 0}>Clear</ToolButton>
+              <ToolButton onClick={finish} disabled={vertexCount < 3} strong>
+                Done{vertexCount >= 3 ? ` · ${vertexCount} corners` : ''}
+              </ToolButton>
+              <ToolButton onClick={() => { cancel(); setView('3d'); }}>Cancel</ToolButton>
+            </div>
+            {hint ? <span className="w-fit rounded-[2px] border border-flag/60 bg-panel px-2 py-1 text-[10px] text-flag">{hint}</span> : null}
+          </>
+        ) : (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="smallcaps rounded-[2px] border border-hairline bg-panel px-2 py-1.5 text-[9px] text-ink-2">
+              2D locator · <span className="text-flag">Y.10 shaded</span>
+            </span>
+            <ToolButton onClick={start} strong>Draw a plot</ToolButton>
+            <ToolButton onClick={() => setView('3d')}>Back to 3D</ToolButton>
+          </div>
+        )}
       </div>
+      <span className="pointer-events-none absolute bottom-2 left-3 z-[3] rounded-[2px] bg-panel/90 px-1.5 py-0.5 text-[8px] text-ink-2 max-lg:bottom-[120px]">
+        © OpenFreeMap · OpenStreetMap (ODbL) · zones: BMA CPUD 2556
+      </span>
 
       {mapError ? (
         <div className="absolute bottom-4 left-3 z-[3] max-w-[360px] rounded-[2px] border border-fail/50 bg-panel px-2 py-1.5 text-[10px] leading-snug text-fail">
@@ -371,14 +418,6 @@ export default function MapView() {
         </div>
       ) : null}
 
-      {drawing ? (
-        <div className="pointer-events-none absolute inset-x-3 top-[190px] z-[3] flex justify-center lg:top-[140px]">
-          <div className="max-w-[520px] rounded-[2px] border border-flag/60 bg-panel px-2.5 py-1.5 text-center text-[10px] leading-snug text-flag">
-            {hint ?? 'Click vertices on the map.'}
-            <span className="num ml-1 text-ink-2">Placed {vertexCount}.</span>
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }
