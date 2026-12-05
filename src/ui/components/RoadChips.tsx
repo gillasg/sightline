@@ -2,12 +2,13 @@ import { useState } from 'react';
 import type { ResolvedRoadEdge } from '../../contracts/engine';
 import { useApp } from '../../app/store';
 import { cn } from '../cn';
+import { roadLabel } from '../../data/roadNames';
 import { formatNumber } from '../format';
 import { Chip } from './Primitives';
 
 function rowLabel(edge: ResolvedRoadEdge, overridden: boolean): string {
   const source = overridden ? 'override' : edge.road.rowSource;
-  return `${edge.road.name} · ROW ${formatNumber(edge.widthUsed, edge.widthUsed % 1 === 0 ? 0 : 1)} m · ${source}`;
+  return `${roadLabel(edge.road)} · ROW ${formatNumber(edge.widthUsed, edge.widthUsed % 1 === 0 ? 0 : 1)} m · ${source}`;
 }
 
 function isEstimated(edge: ResolvedRoadEdge, overridden: boolean): boolean {

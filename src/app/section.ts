@@ -6,6 +6,7 @@
  */
 import type { MultiPolygon, Ring, Vec2 } from '../contracts/geometry';
 import type { Concept, EngineResult, Regime } from '../contracts/engine';
+import { roadLabel } from '../data/roadNames';
 
 export interface SectionBand { s0: number; s1: number; z0: number; z1: number }
 export interface SectionData {
@@ -140,7 +141,7 @@ export function buildSection(result: EngineResult, regime: Regime, concept: Conc
   }
   const datum = e.widthUsed < 10 ? 'centreline' : 'row';
   return {
-    origin, dir, roadName: e.road.name, rowWidth: e.widthUsed, centreS, farS,
+    origin, dir, roadName: roadLabel(e.road), rowWidth: e.widthUsed, centreS, farS,
     setbackS: datum === 'centreline' ? centreS + e.setbackM : e.setbackM,
     setbackM: e.setbackM, setbackDatum: datum, plotS0, plotS1, envelope,
     heightCapM: env.heightCapM, masses, regime, cut: k, along,

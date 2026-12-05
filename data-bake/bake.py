@@ -1119,6 +1119,10 @@ def main():
     # continuity (MR 33 ข้อ 2): ends matched against any segment, see continuity.py
     import continuity
     continuity.apply(roads)
+    # English transliteration for Thai road names (see romanize.py; shares its
+    # dictionary with src/data/roadNames.ts).
+    import romanize
+    romanize.apply(roads)
     for road in roads:
         road.pop("_source", None)
 
