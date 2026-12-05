@@ -110,7 +110,7 @@ function ExpandedSun({ mobileClose }: { mobileClose?: () => void }) {
           options={LIGHTING_OPTIONS}
           onChange={(lighting) => setSun({ lighting })}
           ariaLabel="Day or dusk lighting"
-          touch={!mobileClose}
+          touch={Boolean(mobileClose)}
         />
         <span className="ml-auto hidden text-[8px] text-ink-2 lg:inline">UTC+7 · shadows live</span>
       </div>

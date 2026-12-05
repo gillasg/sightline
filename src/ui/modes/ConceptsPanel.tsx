@@ -329,7 +329,7 @@ export function CompareTable({ concepts, printable = false }: { concepts: Concep
                 if (Number.isFinite(v) && v >= 40 && v <= 95) setSettings({ efficiencyPct: v });
               }}
               aria-label={`Net saleable efficiency for ${buildingType}, percent`}
-              className="num sl-focus h-6 w-10 rounded-[2px] border border-flag/60 bg-panel px-1 text-right text-[10px] text-ink"
+              className="num sl-focus h-11 w-12 rounded-[2px] border border-flag/60 bg-panel px-1 text-right text-[11px] text-ink lg:h-6 lg:w-10 lg:text-[10px]"
             />
             <span>% · assumed</span>
           </label>

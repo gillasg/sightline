@@ -18,7 +18,7 @@ function Brand({ compact }: { compact?: boolean }) {
         Sightline
       </span>
       {compact ? null : (
-        <span className="smallcaps mt-1 text-[9px] leading-none tracking-[0.08em] text-ink-2">
+        <span className="smallcaps mt-1 whitespace-nowrap text-[9px] leading-none tracking-[0.08em] text-ink-2">
           what a Bangkok plot can hold · zone Y.10
         </span>
       )}
@@ -68,13 +68,13 @@ function PrintButton({ touch, full }: { touch?: boolean; full?: boolean }) {
       onClick={printSheet}
       title="Print a one-page A4 feasibility sheet (choose “Save as PDF” in the dialog)"
       className={cn(
-        'sl-focus inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-hairline bg-panel px-2.5 text-[11px] text-ink transition-colors hover:bg-card/60',
+        'sl-focus inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-hairline bg-panel px-2.5 text-[11px] text-ink transition-colors hover:bg-card/60',
         touch ? 'min-h-[44px] text-[12px]' : 'h-[28px]',
         full && 'w-full',
       )}
     >
-      <span className={full || touch ? '' : 'hidden min-[1360px]:inline'}>Print sheet</span>
-      <span className={full || touch ? 'hidden' : 'min-[1360px]:hidden'}>Print</span>
+      <span className={full || touch ? '' : 'hidden min-[1600px]:inline'}>Print sheet</span>
+      <span className={full || touch ? 'hidden' : 'min-[1600px]:hidden'}>Print</span>
     </button>
   );
 }
@@ -86,14 +86,14 @@ function ReferenceButton({ touch, full }: { touch?: boolean; full?: boolean }) {
       type="button"
       onClick={() => setReferenceOpen(true)}
       className={cn(
-        'sl-focus inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-hairline bg-panel px-2.5 text-[11px] text-ink transition-colors hover:bg-card/60',
+        'sl-focus inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-hairline bg-panel px-2.5 text-[11px] text-ink transition-colors hover:bg-card/60',
         touch ? 'min-h-[44px] text-[12px]' : 'h-[28px]',
         full && 'w-full',
       )}
     >
       <span aria-hidden="true" className="text-ink-2">§</span>
-      <span className={full || touch ? '' : 'hidden min-[1360px]:inline'}>Rules &amp; sources</span>
-      <span className={full || touch ? 'hidden' : 'min-[1360px]:hidden'}>Rules</span>
+      <span className={full || touch ? '' : 'hidden min-[1500px]:inline'}>Rules &amp; sources</span>
+      <span className={full || touch ? 'hidden' : 'min-[1500px]:hidden'}>Rules</span>
       <span className="num text-[9px] text-ink-2">{RULES.length}</span>
     </button>
   );

@@ -455,7 +455,7 @@ export function AllowedPanel() {
             <div className="num text-[20px] font-medium leading-none tracking-tight text-ink">
               {formatArea(result.plotAreaM2, unit)}
             </div>
-            <div className="num mt-1 text-[9px] text-ink-2">{formatRaiNganWah(result.plotAreaM2)} · clean plot in use</div>
+            <div className="num mt-1 whitespace-nowrap text-[9px] text-ink-2" title="Clean plot in use: net of any road ROW">{formatRaiNganWah(result.plotAreaM2)}</div>
           </div>
           <div className="flex flex-wrap justify-end gap-1">
             <Chip tone="solid">{zoneLabel}</Chip>
