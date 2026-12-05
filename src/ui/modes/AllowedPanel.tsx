@@ -1,0 +1,465 @@
+import { useApp, shownRegime } from '../../app/store';
+import type { Regime, Settings } from '../../contracts/engine';
+import { Y10 } from '../../law/zones';
+import { HIGHRISE_HEIGHT_M, VERY_LARGE_GFA_M2, rainTankM3 } from '../../law/numbers';
+import { RULE_BY_ID, buildRuleRows, switchQuestions, waterfallRows } from '../registry';
+import { siteMetaFor } from '../site';
+import { cn } from '../cn';
+import {
+  formatArea,
+  formatAreaDelta,
+  formatAreaPair,
+  formatFar,
+  formatLength,
+  formatNumber,
+  formatRai,
+  formatRatioDelta,
+  formatVolume,
+} from '../format';
+import { InterpretationSwitch } from '../components/InterpretationSwitch';
+import { RoadChips } from '../components/RoadChips';
+import { Chip, EmptyHint, KeyValue, SectionTitle } from '../components/Primitives';
+
+function RegimeColumn({
+  regime,
+  active,
+  winner,
+  onClick,
+}: {
+  regime: Regime;
+  active: boolean;
+  winner: boolean;
+  onClick: () => void;
+}) {
+  const result = useApp((s) => s.result)!;
+  const unit = useApp((s) => s.settings.areaUnit);
+  const envelope = result.envelopes[regime];
+  const label = regime === 'ordinary' ? 'Ordinary' : 'High-rise';
+  const condition =
+    regime === 'ordinary'
+      ? `< ${formatNumber(HIGHRISE_HEIGHT_M)} m & < ${formatNumber(VERY_LARGE_GFA_M2)} m²`
+      : `≥ ${formatNumber(HIGHRISE_HEIGHT_M)} m or ≥ ${formatNumber(VERY_LARGE_GFA_M2)} m²`;
+
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={onClick}
+      className={cn(
+        'sl-focus relative min-w-0 rounded-[2px] border px-2 py-2 text-left transition-colors',
+        active ? 'border-ink bg-paper' : 'border-hairline bg-panel hover:bg-card/40',
+        !envelope.allowed && 'opacity-60',
+      )}
+    >
+      <div className="flex items-start justify-between gap-1">
+        <div>
+          <div className="text-[12px] font-medium leading-tight text-ink">{label}</div>
+          <div className="num mt-0.5 text-[9px] leading-tight text-ink-2">{condition}</div>
+        </div>
+        {winner ? <Chip tone="solid">winner</Chip> : null}
+      </div>
+
+      {!envelope.allowed ? (
+        <p className="mt-2 text-[10px] leading-snug text-fail">Not available{envelope.reason ? `: ${envelope.reason}` : ''}</p>
+      ) : (
+        <div className="mt-2 space-y-1">
+          <KeyValue label="Legal GFA · FAR 8" value={formatArea(envelope.maxGfaLegal, unit)} />
+          <KeyValue
+            label="Practical"
+            value={formatAreaPair(envelope.maxGfaPractical, envelope.maxGfaLegal, unit)}
+          />
+          <KeyValue label="Floors" value={formatNumber(envelope.floors)} />
+          <KeyValue label="Height cap" value={formatLength(envelope.heightCapM)} />
+          <KeyValue label="Footprint cap" value={formatArea(envelope.footprintCapM2, unit)} />
+        </div>
+      )}
+    </button>
+  );
+}
+
+function RegimeCompare() {
+  const result = useApp((s) => s.result)!;
+  const regimeView = useApp((s) => s.regimeView);
+  const setRegimeView = useApp((s) => s.setRegimeView);
+  const unit = useApp((s) => s.settings.areaUnit);
+  const shown = shownRegime({ regimeView, result });
+  const ordinary = result.envelopes.ordinary;
+  const highrise = result.envelopes.highrise;
+  const delta = highrise.maxGfaPractical - ordinary.maxGfaPractical;
+  const pct = ordinary.maxGfaPractical > 0 ? (delta / ordinary.maxGfaPractical) * 100 : 0;
+
+  return (
+    <section>
+      <SectionTitle
+        hint={regimeView === 'winner' ? 'auto' : 'viewing'}
+        action={
+          regimeView !== 'winner' ? (
+            <button
+              type="button"
+              onClick={() => setRegimeView('winner')}
+              className="sl-focus inline-flex min-h-[44px] items-center text-[10px] text-ink-2 underline decoration-hairline underline-offset-2 hover:text-ink lg:min-h-0"
+            >
+              back to winner
+            </button>
+          ) : null
+        }
+      >
+        Regime comparison
+      </SectionTitle>
+      <div className="grid grid-cols-2 gap-2">
+        <RegimeColumn
+          regime="ordinary"
+          active={shown === 'ordinary'}
+          winner={result.winner === 'ordinary'}
+          onClick={() => setRegimeView('ordinary')}
+        />
+        <RegimeColumn
+          regime="highrise"
+          active={shown === 'highrise'}
+          winner={result.winner === 'highrise'}
+          onClick={() => setRegimeView('highrise')}
+        />
+      </div>
+      <div
+        className={cn(
+          'mt-2 rounded-[2px] border px-2 py-1.5 text-[11px] leading-snug',
+          highrise.allowed ? 'border-pass/50 bg-pass/5 text-ink' : 'border-flag/60 bg-flag/5 text-flag',
+        )}
+      >
+        {!highrise.allowed ? (
+          <>High-rise not allowed: {highrise.reason ?? 'the plot does not meet the access test.'}</>
+        ) : (
+          <>
+            <span className={cn('num font-medium', delta >= 0 ? 'text-pass' : 'text-fail')}>
+              {formatAreaDelta(delta, unit)}
+            </span>
+            <span className="num text-ink-2"> ({formatRatioDelta(pct)}) </span>
+            by going high.
+            <span className="ml-1 text-[10px] text-ink-2">
+              High-rise {formatArea(highrise.maxGfaPractical, unit)} vs ordinary {formatArea(ordinary.maxGfaPractical, unit)}.
+            </span>
+          </>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function RuleList() {
+  const result = useApp((s) => s.result)!;
+  const focusRule = useApp((s) => s.focusRule);
+  const setFocusRule = useApp((s) => s.setFocusRule);
+  const rulesOff = useApp((s) => s.settings.rulesOff);
+  const toggleRuleOff = useApp((s) => s.toggleRuleOff);
+  const rows = buildRuleRows(result.rules);
+
+  return (
+    <section>
+      <SectionTitle hint={`${rows.length} rules`}>Rules · tap to cut away</SectionTitle>
+      <div className="space-y-1">
+        {rows.map(({ app, def }) => {
+          const isFocus = focusRule === def.id;
+          const isOff = app.status === 'off' || rulesOff.includes(def.id);
+          const binding = app.status === 'binding';
+          return (
+            <div
+              key={def.id}
+              className={cn(
+                'rounded-[2px] border border-l-2 px-2 py-1.5 transition-colors',
+                isFocus ? 'border-ink border-l-ink bg-card/40' : 'border-hairline border-l-transparent hover:bg-card/30',
+                isOff && 'bg-fail/5',
+              )}
+            >
+              <div className="flex items-start gap-1.5">
+                {isOff ? (
+                  <span aria-hidden="true" className="hatch-fail mt-0.5 h-3.5 w-1 shrink-0 opacity-80" />
+                ) : null}
+                <div className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    aria-pressed={isFocus}
+                    onClick={() => setFocusRule(isFocus ? null : def.id)}
+                    className="sl-focus block w-full text-left"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className={cn('text-[11px] font-medium leading-tight', isOff && 'text-fail line-through decoration-fail/50')}>
+                        {def.title}
+                      </span>
+                      <span
+                        className={cn(
+                          'smallcaps rounded-[2px] px-1 text-[8px] leading-[14px] tracking-[0.06em]',
+                          binding && 'bg-ink text-panel',
+                          app.status === 'applies' && 'border border-hairline text-ink-2',
+                          app.status === 'na' && 'border border-hairline text-ink-2/70',
+                          isOff && 'border border-fail/50 text-fail',
+                        )}
+                      >
+                        {isOff ? 'off · not legal' : app.status === 'applies' ? 'applies' : app.status === 'na' ? 'n/a' : 'binding'}
+                      </span>
+                      {!def.isLaw ? <Chip tone="flag">not law</Chip> : null}
+                      {app.reading ? <Chip tone="flag">reading: {app.reading}</Chip> : null}
+                    </div>
+                    <div className="num mt-0.5 text-[10px] leading-snug text-ink-2">{app.value}</div>
+                  </button>
+                  <div className="mt-1 flex flex-wrap items-center gap-1">
+                    {def.clauses.map((clause) => (
+                      <Chip key={clause.short} title={clause.full}>
+                        {clause.short}
+                      </Chip>
+                    ))}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={!isOff}
+                      aria-label={`Include ${def.title} in the legal result`}
+                      title={isOff ? 'Turn this rule back on' : 'Switch this rule off to compare'}
+                      onClick={() => toggleRuleOff(def.id)}
+                      className="sl-focus ml-auto inline-flex min-h-[44px] items-center gap-1 rounded-[2px] px-1 text-[9px] text-ink-2 hover:text-ink lg:min-h-[22px]"
+                    >
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          'flex h-3 w-3 items-center justify-center border text-[8px] leading-none',
+                          isOff ? 'border-fail bg-fail/10 text-fail' : 'border-ink bg-ink text-panel',
+                        )}
+                      >
+                        {isOff ? '' : '✓'}
+                      </span>
+                      off to compare
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function Waterfall() {
+  const result = useApp((s) => s.result)!;
+  const regimeView = useApp((s) => s.regimeView);
+  const unit = useApp((s) => s.settings.areaUnit);
+  const shown = shownRegime({ regimeView, result });
+  const envelope = result.envelopes[shown];
+  const rows = waterfallRows(envelope.waterfall);
+  const max = Math.max(rows[0]?.step.gfaAfter ?? 1, 1);
+
+  return (
+    <section>
+      <SectionTitle hint={`${shown === 'highrise' ? 'high-rise' : 'ordinary'} envelope`}>Rule waterfall</SectionTitle>
+      <div className="space-y-1.5">
+        {rows.map(({ step, label, binding }) => {
+          const width = Math.max(2, (step.gfaAfter / max) * 100);
+          return (
+            <div key={step.id} className={cn('rounded-[2px] px-1 py-0.5', binding && 'bg-card/50')}>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className={cn('text-[10px] leading-tight', binding ? 'font-medium text-ink' : 'text-ink-2')}>
+                  {label}
+                  {binding ? <span className="ml-1 text-[8px] uppercase tracking-[0.08em] text-fail">binding</span> : null}
+                </span>
+                <span className="num shrink-0 text-[10px] text-ink">{formatArea(step.gfaAfter, unit)}</span>
+              </div>
+              <div className="mt-1 flex items-center gap-1.5">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-[1px] bg-card">
+                  <div
+                    className={cn('h-full', binding ? 'bg-ink' : 'bg-ink/35')}
+                    style={{ width: `${width}%` }}
+                  />
+                </div>
+                <span className={cn('num w-[76px] shrink-0 text-right text-[9px]', step.delta < 0 ? 'text-fail' : 'text-ink-2')}>
+                  {step.delta === 0 ? '—' : formatAreaDelta(step.delta, unit)}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+      <div className="mt-2 flex items-baseline justify-between gap-2 border-t border-hairline pt-1.5">
+        <span className="smallcaps text-[9px] text-ink-2">Practical GFA</span>
+        <span className="num text-[11px] font-medium text-ink">
+          {formatAreaPair(envelope.maxGfaPractical, envelope.maxGfaLegal, unit)}
+        </span>
+      </div>
+    </section>
+  );
+}
+
+function RainBonus() {
+  const result = useApp((s) => s.result)!;
+  const settings = useApp((s) => s.settings);
+  const setSettings = useApp((s) => s.setSettings);
+  const unit = useApp((s) => s.settings.areaUnit);
+  const tank = rainTankM3(settings.rainBonusPct, result.plotAreaM2);
+  const pending = result.farCap.bonusPct !== settings.rainBonusPct;
+
+  return (
+    <section>
+      <SectionTitle hint={`base FAR ${formatFar(Y10.far)}`}>Rainwater FAR bonus</SectionTitle>
+      <div className="rounded-[2px] border border-flag/40 px-2 py-2">
+        <div className="flex items-baseline justify-between">
+          <span className="smallcaps text-[9px] text-flag">Retention bonus</span>
+          <span className="num text-[11px] text-ink">+{formatNumber(settings.rainBonusPct)}%</span>
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={20}
+          step={1}
+          value={settings.rainBonusPct}
+          aria-label="Rainwater retention FAR bonus, percent"
+          onChange={(event) => setSettings({ rainBonusPct: Number(event.target.value) })}
+          className="sl-range sl-focus mt-2 h-6 w-full"
+        />
+        <div className="num flex justify-between text-[8px] text-ink-2">
+          <span>0</span>
+          <span>5</span>
+          <span>10</span>
+          <span>15</span>
+          <span>20%</span>
+        </div>
+        <div className="mt-2 space-y-1">
+          <KeyValue
+            label="FAR cap with bonus"
+            value={formatAreaPair(result.farCap.total, result.farCap.base, unit)}
+          />
+          <KeyValue label="Required tank" value={formatVolume(tank)} />
+        </div>
+        <p className="mt-1 text-[9px] leading-snug text-ink-2">
+          {RULE_BY_ID['far-bonus-rain'].summary}
+          {pending ? <span className="text-flag"> Engine re-solve pending.</span> : null}
+        </p>
+      </div>
+    </section>
+  );
+}
+
+function NumberSetting({
+  label,
+  valueM,
+  step,
+  min,
+  onChange,
+}: {
+  label: string;
+  valueM: number;
+  step: number;
+  min: number;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <label className="flex items-center justify-between gap-2">
+      <span className="text-[10px] leading-tight text-ink-2">
+        {label}
+        <span className="smallcaps ml-1 text-[8px] text-flag">design assumption</span>
+      </span>
+      <span className="inline-flex items-center gap-1">
+        <input
+          type="number"
+          min={min}
+          step={step}
+          value={valueM}
+          onChange={(event) => {
+            const parsed = Number.parseFloat(event.target.value);
+            if (Number.isFinite(parsed)) onChange(parsed);
+          }}
+          className="num sl-focus h-[32px] w-16 rounded-[2px] border border-hairline bg-panel px-1.5 text-right text-[11px] text-ink lg:h-[26px]"
+        />
+        <span className="w-3 text-[10px] text-ink-2">m</span>
+      </span>
+    </label>
+  );
+}
+
+function DesignAssumptions() {
+  const settings = useApp((s) => s.settings);
+  const setSettings = useApp((s) => s.setSettings);
+  const update = (patch: Partial<Settings>) => setSettings(patch);
+
+  return (
+    <section>
+      <SectionTitle hint="editable">Floors and plates</SectionTitle>
+      <div className="space-y-1.5">
+        <NumberSetting
+          label="Ground floor"
+          valueM={settings.groundFloorM}
+          step={0.1}
+          min={2.6}
+          onChange={(groundFloorM) => update({ groundFloorM })}
+        />
+        <NumberSetting
+          label="Upper floor"
+          valueM={settings.upperFloorM}
+          step={0.1}
+          min={2.4}
+          onChange={(upperFloorM) => update({ upperFloorM })}
+        />
+        <NumberSetting
+          label="Min plate width"
+          valueM={settings.minPlateWidthM}
+          step={1}
+          min={4}
+          onChange={(minPlateWidthM) => update({ minPlateWidthM })}
+        />
+      </div>
+    </section>
+  );
+}
+
+export function AllowedPanel() {
+  const result = useApp((s) => s.result)!;
+  const presetId = useApp((s) => s.presetId);
+  const buildingType = useApp((s) => s.buildingType);
+  const unit = useApp((s) => s.settings.areaUnit);
+  const meta = siteMetaFor(presetId, buildingType);
+  const zoneLabel = meta.zoneId ?? 'Y.10';
+  const switches = switchQuestions();
+
+  return (
+    <div className="space-y-5">
+      <section>
+        <SectionTitle hint="hypothetical plot">Plot</SectionTitle>
+        <div className="flex items-end justify-between gap-3">
+          <div>
+            <div className="num text-[20px] font-medium leading-none tracking-tight text-ink">
+              {formatArea(result.plotAreaM2, unit)}
+            </div>
+            <div className="num mt-1 text-[9px] text-ink-2">{formatRai(result.plotAreaM2)} · clean plot in use</div>
+          </div>
+          <div className="flex flex-wrap justify-end gap-1">
+            <Chip tone="solid">{zoneLabel}</Chip>
+            {meta.zoneTh ? <Chip title="Thai zone label">{meta.zoneTh}</Chip> : null}
+            <Chip>FAR {Y10.far}</Chip>
+            <Chip>OSR {Y10.osrPct}%</Chip>
+          </div>
+        </div>
+        <RoadChips />
+      </section>
+
+      <RegimeCompare />
+      <RuleList />
+      <Waterfall />
+
+      <section>
+        <SectionTitle hint="our calls, live">Interpretations</SectionTitle>
+        <div className="space-y-1.5">
+          {switches.map((question) => (
+            <InterpretationSwitch key={question.id} question={question} />
+          ))}
+        </div>
+        <p className="mt-1.5 text-[9px] leading-snug text-ink-2">
+          Ochre controls are legitimate readings of unclear law. Changing one re-solves both regimes and every concept.
+        </p>
+      </section>
+
+      <RainBonus />
+      <DesignAssumptions />
+
+      {!result.concepts ? (
+        <EmptyHint>Concepts are still solving. The envelope and rules above are already usable.</EmptyHint>
+      ) : null}
+    </div>
+  );
+}
