@@ -80,6 +80,12 @@ export function todayBangkok(): string {
   return new Date(Date.now() + 7 * 3600 * 1000).toISOString().slice(0, 10);
 }
 
+/** Bangkok local date (YYYY-MM-DD) + minutes after midnight → Date (UTC+7, no DST). */
+export function bangkokDate(date: string, minutes: number): Date {
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 0, 0) + (minutes - 7 * 60) * 60_000);
+}
+
 /** Seconds of daylight are not needed; the bar is a study control. */
 export const SUN_MIN_MINUTES = 6 * 60;
 export const SUN_MAX_MINUTES = 19 * 60;

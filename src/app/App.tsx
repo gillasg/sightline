@@ -63,6 +63,8 @@ export function App() {
         const out: ContextBuilding[] = [];
         for (const t of tiles) for (const b of t.buildings) if (!seen.has(b.id)) { seen.add(b.id); out.push(b); }
         setBuildings(out);
+        const recordedBma = out.reduce((n, b) => n + (b.source === 'bma' && !b.estimated ? 1 : 0), 0);
+        useApp.getState().setContextHeights({ recordedBma, estimated: out.length - recordedBma });
       })
       .catch(() => {});
     return () => {
@@ -125,6 +127,7 @@ export function App() {
           focusRule={focusRule}
           editable={mode === 'allowed'}
           sun={sunAt}
+          lighting={sun.lighting}
           camera={camera}
           areaUnit={areaUnit}
           onPlotChange={onPlotChange}

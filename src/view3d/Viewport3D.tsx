@@ -22,6 +22,7 @@ export interface Viewport3DProps {
   focusRule: RuleId | null;
   editable?: boolean;
   sun: Date;
+  lighting?: 'day' | 'dusk';
   camera?: 'perspective' | 'axonometric';
   areaUnit?: 'm2' | 'sqwah' | 'sqft';
   onPlotChange(ring: Ring, o: { commit: boolean }): void;
@@ -127,6 +128,10 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
   useEffect(() => {
     viewerRef.current?.setSun(new Date(sunTime));
   }, [sunTime]);
+
+  useEffect(() => {
+    viewerRef.current?.setLighting(props.lighting ?? 'day');
+  }, [props.lighting]);
 
   useEffect(() => {
     viewerRef.current?.setCamera(camera);

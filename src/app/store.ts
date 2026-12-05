@@ -24,11 +24,23 @@ export type ViewKind = '3d' | 'map';
 export type CameraKind = 'perspective' | 'axonometric';
 export type SheetSnap = 'peek' | 'half' | 'full';
 
+export type SunLighting = 'day' | 'dusk';
+
 export interface SunState {
   /** Bangkok local date, YYYY-MM-DD. */
   date: string;
   /** Minutes after Bangkok midnight (UTC+7). */
   minutes: number;
+  /** Study lighting preset (day = current look, dusk = restrained evening). */
+  lighting: SunLighting;
+}
+
+/** Height provenance of the context buildings currently loaded/drawn. */
+export interface ContextHeightCounts {
+  /** Buildings whose height is a recorded BMA BL_HEIGHT (source 'bma', not estimated). */
+  recordedBma: number;
+  /** Buildings whose height is estimated (levels × 3.2 m, or default). */
+  estimated: number;
 }
 
 export interface AppState {
@@ -49,6 +61,8 @@ export interface AppState {
   focusRule: RuleId | null;
   referenceOpen: boolean;
   sun: SunState;
+  /** Height provenance of the context buildings loaded/drawn (for the sun bar note). */
+  contextHeights: ContextHeightCounts;
 
   rev: number;
   site: SiteContext;
@@ -81,6 +95,7 @@ export interface AppState {
   setFocusRule(r: RuleId | null): void;
   setReferenceOpen(o: boolean): void;
   setSun(s: Partial<SunState>): void;
+  setContextHeights(h: ContextHeightCounts): void;
   setFlash(msg: string | null): void;
   setRoads(roads: Road[]): void;
   /** Baked site pack (zones, roads, special areas, stations); null until loaded. */
@@ -93,7 +108,7 @@ export interface AppState {
 
 function bangkokToday(): SunState {
   const now = new Date(Date.now() + 7 * 3600 * 1000);
-  return { date: now.toISOString().slice(0, 10), minutes: 15 * 60 };
+  return { date: now.toISOString().slice(0, 10), minutes: 15 * 60, lighting: 'day' };
 }
 
 function fixtureFor(id: PresetId, t: BuildingType): LazyFixtureId | null {
@@ -165,6 +180,7 @@ export const useApp = create<AppState>((set, get) => {
     focusRule: null,
     referenceOpen: false,
     sun: bangkokToday(),
+    contextHeights: { recordedBma: 0, estimated: 0 },
     rev: 1,
     site: initial.input.site,
     roads: initial.input.site.roads,
@@ -247,6 +263,9 @@ export const useApp = create<AppState>((set, get) => {
     },
     setSun(s) {
       set({ sun: { ...get().sun, ...s } });
+    },
+    setContextHeights(h) {
+      set({ contextHeights: h });
     },
     setFlash(msg) {
       set({ flash: msg });

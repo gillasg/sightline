@@ -59,6 +59,7 @@ export interface Viewer {
   setResult(result: EngineResult | null, checks: CheckResult[]): void;
   setView(v: ViewerView): void;
   setSun(date: Date): void;
+  setLighting(kind: 'day' | 'dusk'): void;
   setCamera(kind: 'perspective' | 'axonometric'): void;
   frame(): void;
   setSafeInsets(i: SafeInsets): void;
@@ -81,6 +82,27 @@ const DEG = Math.PI / 180;
 // A three-quarter aerial from the north-west: the low-rise side of the
 // Sukhumvit blocks, so the default camera does not start inside a tower.
 const DEFAULT_DIR = new THREE.Vector3(-0.58, 0.95, -0.62).normalize();
+
+// "Day" is the paper-study baseline; "dusk" is a restrained evening read:
+// a lower, warmer key light and a cooler, dimmer hemisphere, with a slightly
+// darker ground tint. No bloom, no gradients, no sky — just light colours.
+const DAY_LIGHT = {
+  sun: 0xfff2dd,
+  sunIntensity: 1.9,
+  hemiSky: 0xfffdf6,
+  hemiGround: 0xd9d1c3,
+  hemiIntensity: 0.85,
+} as const;
+
+const DUSK_LIGHT = {
+  sun: 0xffc98d,
+  sunIntensity: 1.25,
+  hemiSky: 0xd7dce6,
+  hemiGround: 0xa99f92,
+  hemiIntensity: 0.5,
+  belowIntensity: 0.28,
+  ground: 0xe6dfd1,
+} as const;
 
 export function createViewer(container: HTMLElement, opts: ViewerOptions): Viewer {
   return new ViewerImpl(container, opts);
@@ -108,6 +130,8 @@ class ViewerImpl implements Viewer {
 
   private sunLight: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
+  private lighting: 'day' | 'dusk' = 'day';
+  private sunAbove = false;
 
   private buildings: ContextBuilding[] = [];
   private roads: ContextRoad[] = [];
@@ -391,21 +415,55 @@ class ViewerImpl implements Viewer {
     if (this.disposed) return;
     const sun = computeSun(date);
     const valid = Number.isFinite(sun.altitudeDeg) && sun.direction.every((v) => Number.isFinite(v));
-    const [sx, sy, sz] = sunDirectionThree(sun);
-    const above = valid && sun.aboveHorizon;
-    if (above) {
+    this.sunAbove = valid && sun.aboveHorizon;
+    if (this.sunAbove) {
+      const [sx, sy, sz] = sunDirectionThree(sun);
       const dist = 650;
       this.sunLight.position.set(sx * dist, sy * dist, sz * dist);
-      this.sunLight.intensity = 1.9;
-      this.sunLight.castShadow = true;
-      this.hemi.intensity = 0.85;
-    } else {
-      this.sunLight.intensity = 0;
-      this.sunLight.castShadow = false;
-      this.hemi.intensity = 0.42;
     }
+    this.applyLighting();
     this.updateShadowBounds();
     this.invalidate();
+  }
+
+  setLighting(kind: 'day' | 'dusk'): void {
+    if (this.disposed || kind === this.lighting) return;
+    this.lighting = kind;
+    this.applyLighting();
+    this.invalidate();
+  }
+
+  /**
+   * Light colours/intensities for the current lighting + sun state. Only
+   * colours and intensities change here — the sun position and shadow direction
+   * always follow the chosen time.
+   */
+  private applyLighting(): void {
+    const dusk = this.lighting === 'dusk';
+    if (!this.sunAbove) {
+      this.sunLight.intensity = 0;
+      this.sunLight.castShadow = false;
+      this.hemi.intensity = dusk ? DUSK_LIGHT.belowIntensity : 0.42;
+      this.materials.ground.color.setHex(dusk ? DUSK_LIGHT.ground : COLORS.ground);
+      return;
+    }
+    if (dusk) {
+      this.sunLight.color.setHex(DUSK_LIGHT.sun);
+      this.sunLight.intensity = DUSK_LIGHT.sunIntensity;
+      this.sunLight.castShadow = true;
+      this.hemi.color.setHex(DUSK_LIGHT.hemiSky);
+      this.hemi.groundColor.setHex(DUSK_LIGHT.hemiGround);
+      this.hemi.intensity = DUSK_LIGHT.hemiIntensity;
+      this.materials.ground.color.setHex(DUSK_LIGHT.ground);
+    } else {
+      this.sunLight.color.setHex(DAY_LIGHT.sun);
+      this.sunLight.intensity = DAY_LIGHT.sunIntensity;
+      this.sunLight.castShadow = true;
+      this.hemi.color.setHex(DAY_LIGHT.hemiSky);
+      this.hemi.groundColor.setHex(DAY_LIGHT.hemiGround);
+      this.hemi.intensity = DAY_LIGHT.hemiIntensity;
+      this.materials.ground.color.setHex(COLORS.ground);
+    }
   }
 
   setCamera(kind: 'perspective' | 'axonometric'): void {

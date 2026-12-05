@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BANGKOK, computeSun, sunDirectionFrom, sunDirectionThree } from './sun';
+import { BANGKOK, compass16, computeSun, shadowLength, sunDirectionFrom, sunDirectionThree } from './sun';
 
 // Independent NOAA solar-position spreadsheet values for Bangkok
 // (13.7266 N, 100.5654 E) at 12:00 local (05:00Z), UTC+7.
@@ -69,5 +69,59 @@ describe('sun direction conventions', () => {
   it('exposes the Bangkok coordinates used', () => {
     expect(BANGKOK.latitude).toBe(13.7266);
     expect(BANGKOK.longitude).toBe(100.5654);
+  });
+});
+
+describe('compass16', () => {
+  it('names the cardinal and ordinal winds', () => {
+    expect(compass16(0)).toBe('N');
+    expect(compass16(45)).toBe('NE');
+    expect(compass16(90)).toBe('E');
+    expect(compass16(135)).toBe('SE');
+    expect(compass16(180)).toBe('S');
+    expect(compass16(225)).toBe('SW');
+    expect(compass16(270)).toBe('W');
+    expect(compass16(315)).toBe('NW');
+  });
+
+  it('names the half-winds (every 22.5°)', () => {
+    expect(compass16(22.5)).toBe('NNE');
+    expect(compass16(67.5)).toBe('ENE');
+    expect(compass16(112.5)).toBe('ESE');
+    expect(compass16(157.5)).toBe('SSE');
+    expect(compass16(202.5)).toBe('SSW');
+    expect(compass16(247.5)).toBe('WSW');
+    expect(compass16(292.5)).toBe('WNW');
+    expect(compass16(337.5)).toBe('NNW');
+  });
+
+  it('wraps and normalises any azimuth', () => {
+    expect(compass16(360)).toBe('N');
+    expect(compass16(359)).toBe('N');
+    expect(compass16(-90)).toBe('W');
+    expect(compass16(720 + 180)).toBe('S');
+  });
+});
+
+describe('shadowLength', () => {
+  it('is h / tan(alt) for a raised sun', () => {
+    expect(shadowLength(100, 45)).toBeCloseTo(100, 6);
+    expect(shadowLength(100, 43)).toBeCloseTo(107.24, 2);
+    expect(shadowLength(10, 30)).toBeCloseTo(10 / Math.tan((30 * Math.PI) / 180), 6);
+  });
+
+  it('tends to zero at the zenith', () => {
+    expect(shadowLength(100, 90)).toBeCloseTo(0, 6);
+  });
+
+  it('returns null at or below the horizon', () => {
+    expect(shadowLength(100, 0.5)).toBeNull();
+    expect(shadowLength(100, 0)).toBeNull();
+    expect(shadowLength(100, -10)).toBeNull();
+  });
+
+  it('returns null for non-finite inputs', () => {
+    expect(shadowLength(Number.NaN, 45)).toBeNull();
+    expect(shadowLength(100, Number.POSITIVE_INFINITY)).toBeNull();
   });
 });
