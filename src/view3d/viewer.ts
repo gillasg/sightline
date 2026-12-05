@@ -28,7 +28,7 @@ import { EnvelopeLayer } from './envelopeLayer';
 import { ConceptLayer } from './conceptLayer';
 import { GhostLayer } from './ghostLayer';
 import { PlotLayer } from './plotLayer';
-import { LabelLayer } from './labels';
+import { LabelLayer, type SafeInsets } from './labels';
 import { nearestHandle, HANDLE_HIT_RADIUS_PX } from './handles';
 
 export interface ViewerOptions {
@@ -60,6 +60,7 @@ export interface Viewer {
   setSun(date: Date): void;
   setCamera(kind: 'perspective' | 'axonometric'): void;
   frame(): void;
+  setSafeInsets(i: SafeInsets): void;
   stats(): ViewerStats;
   dispose(): void;
 }
@@ -94,6 +95,7 @@ class ViewerImpl implements Viewer {
   private raycaster = new THREE.Raycaster();
   private materials = new ViewMaterials();
   private labels: LabelLayer;
+  private safeInsets: SafeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
   private context: ContextLayer | null = null;
   private ghostLayer = new GhostLayer();
@@ -287,6 +289,7 @@ class ViewerImpl implements Viewer {
     this.perspective.aspect = w / h;
     this.perspective.updateProjectionMatrix();
     this.updateOrthoFrustum();
+    this.applyViewOffset();
     if (this.framed && !this.userMoved) this.frame();
     this.invalidate();
   }
@@ -347,6 +350,7 @@ class ViewerImpl implements Viewer {
     this.rebuildEnvelope();
     this.rebuildConcepts();
     this.refreshLabels();
+    if (this.framed && !this.userMoved && this.view.mode === 'concepts') this.frame();
     this.invalidate();
   }
 
@@ -370,6 +374,11 @@ class ViewerImpl implements Viewer {
     if (remass) this.rebuildConcepts();
     this.envelopeLayer.setVisible(v.mode === 'allowed');
     this.conceptLayer.setVisible(v.mode === 'concepts');
+    // existing buildings on the plot ("to be demolished") only clutter a design view
+    this.ghostLayer.group.visible = v.mode === 'allowed';
+    if (prev.mode !== v.mode || prev.selectedConcept !== v.selectedConcept) {
+      if (!this.userMoved) this.frame();
+    }
     this.refreshLabels();
     this.invalidate();
   }
@@ -432,11 +441,37 @@ class ViewerImpl implements Viewer {
     this.invalidate();
   }
 
+  /** Screen areas covered by UI chrome; labels stay clear of them. */
+  setSafeInsets(i: SafeInsets): void {
+    this.safeInsets = i;
+    this.applyViewOffset();
+    if (this.framed && !this.userMoved) this.frame();
+    this.invalidate();
+  }
+
+  /** Visible canvas region (minus UI chrome), px. */
+  private visibleSize(): { w: number; h: number } {
+    const { top, right, bottom } = this.safeInsets;
+    const w = this.width - right;
+    const h = this.height - top - bottom;
+    return w > 120 && h > 120 ? { w, h } : { w: this.width, h: this.height };
+  }
+
+  /** Centre the camera's principal point in the visible region. */
+  private applyViewOffset(): void {
+    const { top, right, bottom } = this.safeInsets;
+    const vis = this.visibleSize();
+    for (const cam of [this.perspective, this.ortho]) {
+      if (vis.w === this.width && vis.h === this.height) cam.clearViewOffset();
+      else cam.setViewOffset(this.width, this.height, right / 2, (bottom - top) / 2, this.width, this.height);
+      cam.updateProjectionMatrix();
+    }
+  }
+
   frame(): void {
     if (this.disposed) return;
     const { cx, cz, radius } = this.fit();
-    const env = this.result?.envelopes[this.view.regime];
-    const hTop = Math.min(env?.heightCapM ?? 24, 160);
+    const hTop = Math.min(this.fit().height, 160);
     const target = new THREE.Vector3(cx, Math.min(hTop * 0.35, 40), cz);
     const camera = this.activeCamera();
     const dir = this.framed ? camera.position.clone().sub(this.controls.target) : DEFAULT_DIR.clone();
@@ -444,9 +479,10 @@ class ViewerImpl implements Viewer {
     dir.y = Math.max(dir.y, 0.35);
     dir.normalize();
     // fit by the narrower of the two fields of view (portrait phones are width-bound)
-    const aspect = Math.max(0.2, this.width / this.height);
+    const vis = this.visibleSize();
     const halfV = (30 * DEG) / 2;
-    const halfFov = Math.min(halfV, Math.atan(Math.tan(halfV) * aspect));
+    const tanV = Math.tan(halfV);
+    const halfFov = Math.min(Math.atan((tanV * vis.h) / this.height), Math.atan((tanV * vis.w) / this.height));
     const distance = Math.max(35, (radius * 1.15) / Math.tan(halfFov));
     camera.position.copy(target).addScaledVector(dir, distance);
     camera.up.set(0, 1, 0);
@@ -454,22 +490,27 @@ class ViewerImpl implements Viewer {
     this.controls.target.copy(target);
     this.framed = true;
     if (this.cameraKind === 'axonometric') {
-      this.orthoHalfHeight = radius * 1.55;
+      this.orthoHalfHeight = radius * 1.3 * Math.max(this.height / vis.h, this.height / vis.w);
       this.updateOrthoFrustum();
     }
     this.controls.update();
     this.invalidate();
   }
 
-  private fit(): { cx: number; cz: number; radius: number } {
-    if (!this.plotRing || this.plotRing.length === 0) return { cx: 0, cz: 0, radius: 55 };
+  private fit(): { cx: number; cz: number; radius: number; height: number } {
+    if (!this.plotRing || this.plotRing.length === 0) return { cx: 0, cz: 0, radius: 55, height: 24 };
     const b = ringBBox(this.plotRing);
     const cx = (b.minX + b.maxX) / 2 - this.focus.x;
     const cz = -((b.minY + b.maxY) / 2 - this.focus.y);
     const half = Math.hypot(b.maxX - b.minX, b.maxY - b.minY) / 2;
     const env = this.result?.envelopes[this.view.regime];
-    const height = env?.heightCapM ?? 24;
-    return { cx, cz, radius: Math.max(12, half + 6, Math.min(height, 160) * 0.5) };
+    let height = env?.fullAtM || env?.heightCapM || 24;
+    if (this.view.mode === 'concepts') {
+      const c = this.result?.concepts?.find((k) => k.id === this.view.selectedConcept);
+      const top = c?.design?.buildings.reduce((m, bd) => Math.max(m, bd.topZ), 0);
+      if (top) height = top;
+    }
+    return { cx, cz, radius: Math.max(12, half + 6, Math.min(height, 160) * 0.68), height };
   }
 
   stats(): ViewerStats {
@@ -600,7 +641,7 @@ class ViewerImpl implements Viewer {
     camera.updateMatrixWorld();
     this.plotLayer.updateScale(camera, this.height);
     this.renderer.render(this.scene, camera);
-    this.labels.layout(camera, this.width, this.height);
+    this.labels.layout(camera, this.width, this.height, this.safeInsets);
 
     const t = performance.now();
     this.renderTimes.push(t);

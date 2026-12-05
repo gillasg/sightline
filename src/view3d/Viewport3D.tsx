@@ -65,7 +65,29 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
       onCutawayClick: (ruleId) => optsRef.current.onCutawayClick?.(ruleId),
     });
     viewerRef.current = viewer;
+    // UI chrome tagged data-chrome="top|right|bottom" covers parts of the canvas; keep labels clear of it
+    let last = '';
+    const measure = () => {
+      const hr = host.getBoundingClientRect();
+      const ins = { top: 0, right: 0, bottom: 0, left: 0 };
+      document.querySelectorAll<HTMLElement>('[data-chrome]').forEach((el) => {
+        const r = el.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0) return;
+        const side = el.dataset.chrome;
+        if (side === 'top') ins.top = Math.max(ins.top, r.bottom - hr.top);
+        else if (side === 'right') ins.right = Math.max(ins.right, hr.right - r.left);
+        else if (side === 'bottom') ins.bottom = Math.max(ins.bottom, hr.bottom - r.top);
+      });
+      const key = `${ins.top | 0},${ins.right | 0},${ins.bottom | 0}`;
+      if (key !== last) {
+        last = key;
+        viewer.setSafeInsets(ins);
+      }
+    };
+    measure();
+    const timer = window.setInterval(measure, 500);
     return () => {
+      window.clearInterval(timer);
       viewerRef.current = null;
       viewer.dispose();
     };

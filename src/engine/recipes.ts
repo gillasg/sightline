@@ -404,6 +404,12 @@ export function towerRecipe(env: RecipeEnv): Concept {
           out.push(p);
           below = p;
         }
+        // step back in tiers of 3 floors (each tier takes its smallest, i.e. top, plate):
+        // reads as setbacks, not a staircase, and stays inside the envelope
+        for (let t = 0; t < out.length; t += 3) {
+          const top = out[Math.min(t + 2, out.length - 1)];
+          for (let j = t; j < Math.min(t + 3, out.length); j++) out[j] = top;
+        }
         return out;
       };
       if (areaM2(intersect(podium, sliceAt(ctx, s.groundFloorM + s.parkingFloorM, { regime: 'highrise', buildingHeightM: H, heightPlane: true, setbacks: true }))) < Ap - 1) continue;

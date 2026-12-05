@@ -4,6 +4,9 @@
  */
 import * as THREE from 'three';
 
+export interface SafeInsets { top: number; right: number; bottom: number; left: number }
+const NO_INSETS: SafeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
+
 export type LabelVariant = 'pin' | 'cutaway';
 
 export interface LabelOptions {
@@ -85,15 +88,25 @@ export class LabelLayer {
     return this.items.length;
   }
 
-  layout(camera: THREE.Camera, width: number, height: number): void {
+  layout(camera: THREE.Camera, width: number, height: number, inset: SafeInsets = NO_INSETS): void {
     const v = new THREE.Vector3();
+    const pad = 6;
     for (const it of this.items) {
       v.copy(it.position).project(camera);
       const visible = v.z > -1 && v.z < 1 && v.x > -1.15 && v.x < 1.15 && v.y > -1.15 && v.y < 1.15;
       it.el.style.display = visible ? 'block' : 'none';
       if (!visible) continue;
-      it.el.style.left = `${(v.x * 0.5 + 0.5) * width}px`;
-      it.el.style.top = `${(-v.y * 0.5 + 0.5) * height}px`;
+      // keep callouts out from under the top bar, side panel and bottom bars
+      const x = (v.x * 0.5 + 0.5) * width;
+      const y = (-v.y * 0.5 + 0.5) * height;
+      const w = it.el.offsetWidth || 0;
+      const h = it.el.offsetHeight || 0;
+      const x0 = inset.left + pad + w / 2;
+      const x1 = width - inset.right - pad - w / 2;
+      const y0 = inset.top + pad + h / 2; // labels are centred (translate -50%)
+      const y1 = height - inset.bottom - pad - h / 2;
+      it.el.style.left = `${x1 > x0 ? Math.min(x1, Math.max(x0, x)) : x}px`;
+      it.el.style.top = `${y1 > y0 ? Math.min(y1, Math.max(y0, y)) : y}px`;
     }
   }
 

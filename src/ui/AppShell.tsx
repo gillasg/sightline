@@ -41,11 +41,13 @@ export function AppShell(props: { viewport?: ReactNode }) {
       ) : null}
 
       <div className="pointer-events-none absolute inset-0 z-10 flex flex-col">
-        <TopBar />
-        <Notices />
+        <div data-chrome="top">
+          <TopBar />
+          <Notices />
+        </div>
         <div className="relative flex min-h-0 flex-1">
           <div className="pointer-events-none flex-1" />
-          <aside className="pointer-events-auto hidden w-[400px] shrink-0 flex-col border-l border-hairline bg-panel lg:flex">
+          <aside data-chrome="right" className="pointer-events-auto hidden w-[400px] shrink-0 flex-col border-l border-hairline bg-panel lg:flex">
             <div className="sl-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
               {result ? (
                 <PanelContent />

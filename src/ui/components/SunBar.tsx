@@ -83,7 +83,7 @@ export function SunBar() {
   const minutes = useApp((s) => s.sun.minutes);
 
   return (
-    <div className="sl-sunbar pointer-events-auto absolute z-20 left-3 right-3 lg:left-4 lg:right-[416px]">
+    <div data-chrome="bottom" className="sl-sunbar pointer-events-auto absolute z-20 left-3 right-3 lg:left-4 lg:right-[416px]">
       <div className="hidden lg:block">
         <ExpandedSun />
       </div>

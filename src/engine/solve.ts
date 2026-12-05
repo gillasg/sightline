@@ -27,7 +27,7 @@ let cacheKey = '';
 let cache: Prepared | null = null;
 
 function emptyEnvelope(regime: Regime, reason: string): Envelope {
-  return { regime, allowed: false, reason, footprint: [], footprintCapM2: 0, slices: [], heightCapM: 0, maxGfaLegal: 0, maxGfaPractical: 0, floors: 0, waterfall: [] };
+  return { regime, allowed: false, reason, footprint: [], footprintCapM2: 0, slices: [], heightCapM: 0, fullAtM: 0, maxGfaLegal: 0, maxGfaPractical: 0, floors: 0, waterfall: [] };
 }
 
 function invalid(input: EngineInput, notices: Notice[], t0: number): EngineResult {

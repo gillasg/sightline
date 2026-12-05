@@ -1,5 +1,6 @@
 import type { AreaSchedule, CheckResult, Concept, Mismatch } from '../../contracts/engine';
 import { useApp } from '../../app/store';
+import { Section } from '../../app/Section';
 import { Y10 } from '../../law/zones';
 import { buildChecklist } from '../registry';
 import { cn } from '../cn';
@@ -319,6 +320,11 @@ export function ConceptsPanel() {
             <ConceptCard key={concept.id} concept={concept} selected={concept.id === selectedId} />
           ))}
         </div>
+      </section>
+
+      <section>
+        <SectionTitle hint="2 : 1 from the far ROW line">Section · the sightline</SectionTitle>
+        <Section />
       </section>
 
       {selected && selected.schedule ? (

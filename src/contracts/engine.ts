@@ -100,8 +100,11 @@ export interface Envelope {
   /** Max footprint area after the open-space cap, m². */
   footprintCapM2: number;
   slices: EnvelopeSlice[];
-  /** Height cap from this regime (< 23 for ordinary; height plane / special area for high-rise). */
+  /** Legal height ceiling of this regime: top of the highest floor the shape rules allow
+   *  (< 23 m for ordinary; height plane / special area for high-rise). Independent of FAR. */
   heightCapM: number;
+  /** Height at which the slices (filled up to the FAR / 9,999 m² cap at full footprint) stop. */
+  fullAtM: number;
   maxGfaLegal: number;
   maxGfaPractical: number;
   floors: number;

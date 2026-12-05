@@ -76,7 +76,7 @@ export function App() {
           regime={shownRegime({ regimeView, result })}
           selectedConcept={selectedConcept}
           focusRule={focusRule}
-          editable
+          editable={mode === 'allowed'}
           sun={sunAt}
           camera={camera}
           onPlotChange={onPlotChange}

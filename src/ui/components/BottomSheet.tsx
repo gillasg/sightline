@@ -63,6 +63,7 @@ export function BottomSheet() {
 
   return (
     <section
+      data-chrome="bottom"
       aria-label="Study panel"
       style={{ height: HEIGHT[sheet], transform: `translateY(${dragY}px)` }}
       className={cn(

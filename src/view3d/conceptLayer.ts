@@ -50,11 +50,9 @@ export class ConceptLayer {
     const concepts = result?.concepts ?? [];
     if (concepts.length === 0) return;
 
-    // Ghosted alternatives first (behind the selected scheme).
-    for (const c of concepts) {
-      if (!c.design) continue;
-      if (c.id === selected) continue;
-      this.addDesign(c, focus, materials, true);
+    // Alternatives are only drawn when nothing is selected (selected scheme stays clean).
+    if (!selected) {
+      for (const c of concepts) if (c.design) this.addDesign(c, focus, materials, true);
     }
 
     const chosen = selected ? concepts.find((c) => c.id === selected && c.design) ?? null : null;

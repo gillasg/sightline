@@ -4,6 +4,7 @@ import { Y10 } from '../../law/zones';
 import { HIGHRISE_HEIGHT_M, VERY_LARGE_GFA_M2, rainTankM3 } from '../../law/numbers';
 import { RULE_BY_ID, buildRuleRows, switchQuestions, waterfallRows } from '../registry';
 import { siteMetaFor } from '../site';
+import { Section } from '../../app/Section';
 import { cn } from '../cn';
 import {
   formatArea,
@@ -68,8 +69,11 @@ function RegimeColumn({
             label="Practical"
             value={formatAreaPair(envelope.maxGfaPractical, envelope.maxGfaLegal, unit)}
           />
-          <KeyValue label="Floors" value={formatNumber(envelope.floors)} />
           <KeyValue label="Height cap" value={formatLength(envelope.heightCapM)} />
+          <KeyValue
+            label={envelope.fullAtM < envelope.heightCapM - 0.05 ? 'FAR full at (full plate)' : 'Floors'}
+            value={envelope.fullAtM < envelope.heightCapM - 0.05 ? `${formatLength(envelope.fullAtM)} · ${formatNumber(envelope.floors)} fl` : formatNumber(envelope.floors)}
+          />
           <KeyValue label="Footprint cap" value={formatArea(envelope.footprintCapM2, unit)} />
         </div>
       )}
@@ -439,6 +443,10 @@ export function AllowedPanel() {
       </section>
 
       <RegimeCompare />
+      <section>
+        <SectionTitle hint="2 : 1 from the far ROW line">Section · the sightline</SectionTitle>
+        <Section />
+      </section>
       <RuleList />
       <Waterfall />
 

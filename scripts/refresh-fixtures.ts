@@ -7,13 +7,20 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { solveEnvelope, solveConcepts } from '../src/engine/solve.ts';
 import { checkConcept } from '../src/checker/index.ts';
 import type { EngineInput } from '../src/contracts/engine.ts';
+import { tagEdges } from '../src/app/site.ts';
 
 const r3 = (_k: string, v: unknown) => (typeof v === 'number' ? Math.round(v * 1000) / 1000 : v);
 for (const id of ['soi22', 'narrow-soi', 'corner-l', 'soi26', 'soi22-retail']) {
   const file = `fixtures/${id}.json`;
   const fx = JSON.parse(readFileSync(file, 'utf8'));
   const input = fx.input as EngineInput;
-  const result = solveEnvelope(input);
+  let result = solveEnvelope(input);
+  if (result.notices.some((n) => n.code === 'plot.merged')) {
+    // store the cleaned ring so presets open without a "vertices merged" notice
+    input.plot = result.plot;
+    input.site = { ...input.site, plot: result.plot, edges: tagEdges(result.plot, input.site.roads) };
+    result = solveEnvelope(input);
+  }
   result.concepts = solveConcepts(input, result);
   const checks = result.concepts.filter((c) => c.status === 'ok').map((c) =>
     checkConcept({ plot: result.plot, plotAreaM2: result.plotAreaM2, buildingType: input.buildingType, settings: input.settings, roadEdges: result.roadEdges, site: input.site, farCapM2: result.farCap.total, concept: c }),

@@ -10,7 +10,7 @@ import { buildSection, type SectionBand, type SectionData } from './section';
 
 /** viewBox width in user units = phone sheet width, so 9-unit text reads as ~9 px there. */
 const W = 390;
-const MAX_DRAW_H = 420;
+const MAX_DRAW_H = 260;
 const PAD = { l: 30, r: 12, t: 16, b: 48 };
 
 function mergeBands(bands: SectionBand[]): SectionBand[] {

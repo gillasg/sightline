@@ -360,6 +360,13 @@ export function solveRegime(
     legal = 0;
     practical = 0;
   }
+  // legal height ceiling: top of the highest floor the shape rules still allow (independent of the FAR cap)
+  let ceiling = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const a = regime === 'highrise' ? areaM2(intersect(raw[i], groundFp)) : areaM2(raw[i]);
+    if (a >= 1) ceiling = tops[i];
+    else break;
+  }
   const waterfall = buildWaterfall(ctx, regime, t, s, farTotal, cap, raw, tops, groundFp, legal, practical, access.allowed, fireT);
   return {
     envelope: {
@@ -369,7 +376,8 @@ export function solveRegime(
       footprint: f.multi(regime === 'highrise' ? groundFp : raw[0] ?? newPaths()),
       footprintCapM2: cap,
       slices,
-      heightCapM: slices.length ? slices[slices.length - 1].z1 : 0,
+      heightCapM: access.allowed ? ceiling : 0,
+      fullAtM: slices.length ? slices[slices.length - 1].z1 : 0,
       maxGfaLegal: legal,
       maxGfaPractical: practical,
       floors: slices.length,
