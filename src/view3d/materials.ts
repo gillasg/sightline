@@ -19,7 +19,7 @@ export const COLORS = {
   card: 0xe8e3d9,
   ground: 0xf1ece2,
   road: 0xdfd8cb,
-  envelope: 0xc9b48c,
+  envelope: 0xb7c6a9, // sage tint: the allowed volume
   concept: 0xfdfbf6,
   parking: 0xe2dccf,
 } as const;
@@ -110,14 +110,14 @@ export class ViewMaterials {
       roughness: 1,
       metalness: 0,
       transparent: true,
-      opacity: 0.04,
+      opacity: 0.26,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.envelopeEdge = new THREE.LineBasicMaterial({
-      color: COLORS.ink,
+      color: COLORS.pass,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.5,
       depthWrite: false,
     });
     this.cutawayStrong = hatchMaterial(0.04, 0.55, 0.95, 1);

@@ -157,7 +157,9 @@ export function areaM2(paths: P64): number {
 /** Morphological opening: shrink by w/2 then grow by w/2 (parts narrower than w vanish). */
 export function opening(paths: P64, widthM: number): P64 {
   if (widthM <= 0) return paths;
-  return offset(offset(paths, -widthM / 2, JoinType.Round), widthM / 2, JoinType.Round);
+  // mitred joins keep plate corners square (round joins fillet every corner);
+  // clip back to the input so acute mitres can't grow past it
+  return intersect(offset(offset(paths, -widthM / 2, JoinType.Miter), widthM / 2, JoinType.Miter), paths);
 }
 
 /** Remove specks below minAreaM2 (numerical slivers). */

@@ -379,51 +379,88 @@ export function towerRecipe(env: RecipeEnv): Concept {
       let plate = rearBand(env, prac, ax, plateTarget);
       plate = clean(opening(plate, s.minPlateWidthM));
       if (areaM2(plate) < 100 || !hasSquare(plate, MR33.roofDeckM + 0.4)) continue;
-      const zTop = zMax(env, plate, 'highrise', H);
       const podium = groundCapped;
       const Ap = areaM2(podium);
-      const At = areaM2(plate);
       const carsPerFloor = Math.max(1, Math.floor(Ap / s.parkingM2PerCar));
-      // closed-form: choose tower floors n, podium parking floors k (ground floor = lobby + parking)
-      let chosen: { n: number; k: number; U: number; P: number; z: number; gfa: number } | null = null;
+      // Stepped tower: each floor's plate is the high-rise envelope at that floor's top,
+      // clipped to the floor below (so the tower steps back under the 2:1 plane).
+      const plateMemo = new Map<string, P64>();
+      const plateAt = (z: number, below: P64): P64 => {
+        const key = z.toFixed(2);
+        let slice = plateMemo.get(key);
+        if (!slice) {
+          slice = sliceAt(ctx, z, { regime: 'highrise', buildingHeightM: H, heightPlane: true, setbacks: true });
+          plateMemo.set(key, slice);
+        }
+        const p = clean(opening(intersect(below, slice), s.minPlateWidthM));
+        return areaM2(below) - areaM2(p) < 1 ? below : p; // keep identical floors identical
+      };
+      const stack = (podH: number): P64[] => {
+        const out: P64[] = [];
+        let below = plate;
+        for (let j = 1; j <= 120; j++) {
+          const p = plateAt(podH + j * s.upperFloorM, below);
+          if (areaM2(p) < 100 || !hasSquare(p, MR33.roofDeckM + 0.4)) break;
+          out.push(p);
+          below = p;
+        }
+        return out;
+      };
+      if (areaM2(intersect(podium, sliceAt(ctx, s.groundFloorM + s.parkingFloorM, { regime: 'highrise', buildingHeightM: H, heightPlane: true, setbacks: true }))) < Ap - 1) continue;
+      // choose podium parking floors k and tower floors n: most use area with parking met, within FAR
+      let chosen: { n: number; k: number; U: number; plates: P64[] } | null = null;
       for (let k = 1; k <= 10; k++) {
         const podH = s.groundFloorM + k * s.parkingFloorM;
-        const nMax = Math.floor((zTop - podH) / s.upperFloorM + 1e-9);
-        for (let n = nMax; n >= 1; n--) {
-          const U = Math.min(At * n, cap.cap);
-          const P = Ap * k + (Ap - LOBBY_M2);
-          const gfa = U + P + LOBBY_M2;
-          if (gfa > env.farTotal) continue;
+        const plates = stack(podH);
+        const cum: number[] = [];
+        let acc = 0;
+        for (const p of plates) cum.push((acc += areaM2(p)));
+        const P = Ap * k + (Ap - LOBBY_M2);
+        for (let n = plates.length; n >= 1; n--) {
+          const U = cum[n - 1];
+          if (U > cap.cap + 0.5) continue;
+          if (U + P + LOBBY_M2 > env.farTotal) continue;
           const units = unitsFor(env, U);
           const need = spacesFor(env, U, P, podH + n * s.upperFloorM, units, units);
           const have = carsPerFloor * k + Math.floor((Ap - LOBBY_M2) / s.parkingM2PerCar);
           if (have >= need) {
-            if (!chosen || U > chosen.U + 0.5) chosen = { n, k, U, P, z: podH + n * s.upperFloorM, gfa };
+            if (!chosen || U > chosen.U + 0.5) chosen = { n, k, U, plates: plates.slice(0, n) };
             break;
           }
         }
+        if (chosen && chosen.k < k - 1) break; // more parking floors only lowers the tower now
       }
       if (!chosen) continue;
-      const { n, k, U } = chosen;
-      const nUse = U < At * n ? Math.max(1, Math.floor(U / At + 1e-9)) : n;
+      const { k, plates } = chosen;
       const podH = s.groundFloorM + k * s.parkingFloorM;
-      const z = podH + nUse * s.upperFloorM;
       const prisms: Prism[] = [
         ...prismsOf(env, podium, 0, s.groundFloorM, 1, 'lobby'),
         ...prismsOf(env, podium, s.groundFloorM, podH, k, 'parking'),
-        ...prismsOf(env, plate, podH, z, nUse, use),
       ];
-      // roof deck: 10 × 10 square inside the top plate
-      // roof deck: try core centroids, then core vertices, until the square sits inside the plate
-      const cores = ctx.frame.multi(offset(plate, -(MR33.roofDeckM / 2 + 0.2), JoinType.Miter));
-      const cands: Vec2[] = [...cores.map((c) => centroid(c.outer)), ...cores.flatMap((c) => c.outer)];
-      let deck = orect(cands[0] ?? centroid(ctx.plotRing), ax, -5.1, 5.1, -5.1, 5.1);
-      for (const dc of cands) {
-        const sq = orect(dc, ax, -5.1, 5.1, -5.1, 5.1);
-        if (areaM2(difference(ctx.frame.ringPaths(sq), plate)) < 0.01) { deck = sq; break; }
+      // one prism per floor while searching for the deck; grouped below
+      for (let j = 0; j < plates.length; j++) prisms.push(...prismsOf(env, plates[j], podH + j * s.upperFloorM, podH + (j + 1) * s.upperFloorM, 1, use));
+      // roof deck (MR 33 ข้อ 29): a clear 10 × 10 m square on the top plate; drop top floors until one fits
+      let deck: Ring | null = null;
+      while (plates.length && !(deck = deckOn(env, plates[plates.length - 1], ax))) {
+        plates.pop();
+        prisms.pop();
+      }
+      if (!deck || !plates.length) continue;
+      const z = podH + plates.length * s.upperFloorM;
+      // group runs of identical plates into one prism each
+      prisms.length = 0;
+      prisms.push(...prismsOf(env, podium, 0, s.groundFloorM, 1, 'lobby'), ...prismsOf(env, podium, s.groundFloorM, podH, k, 'parking'));
+      let j0 = 0;
+      for (let j = 1; j <= plates.length; j++) {
+        if (j === plates.length || plates[j] !== plates[j0]) {
+          prisms.push(...prismsOf(env, plates[j0], podH + j0 * s.upperFloorM, podH + j * s.upperFloorM, j - j0, use));
+          j0 = j;
+        }
       }
       const bldg: DesignBuilding = { id: 'tower', regime: 'highrise', prisms, roofDeck: deck, roofZ: z, topZ: z + 1.5 };
-      const ringP = clean(difference(intersect(offset(podium, MR33.fireRoadM, JoinType.Miter), ctx.plot), podium), 0.5);
+      // 6 m ring; the 3.2 m mitre (limit 4×) also covers acute podium corners
+      const ringOut = union(offset(podium, MR33.fireRoadM, JoinType.Miter), offset(podium, MR33.fireRoadM / 2 + 0.2, JoinType.Miter));
+      const ringP = clean(difference(intersect(ringOut, ctx.plot), podium), 0.5);
       // the 6 m ring must close inside the plot (MR 33 ข้อ 3); a ring cut by the boundary or ROW is no fire road
       const ringNeed = difference(offset(podium, MR33.fireRoadM / 2, JoinType.Miter), podium);
       if (areaM2(difference(ringNeed, ringP)) > 1) { lastRingCut = true; continue; }
@@ -431,11 +468,15 @@ export function towerRecipe(env: RecipeEnv): Concept {
       const site: SiteElement[] = [...siteEls(env, 'fire-road', ringP), ...siteEls(env, 'permeable', perm), ...pads(env, podium, ringP)];
       const cars = carsPerFloor * k + Math.floor((Ap - LOBBY_M2) / s.parkingM2PerCar);
       const d: Design = { buildings: [bldg], site, parking: { podium: cars, surface: 0, basement: 0 } };
-      const gfa = Math.min(U, At * nUse) + Ap * (k + 1);
+      const gfa = plates.reduce((t, p) => t + areaM2(p), 0) + Ap * (k + 1);
       if (!best || gfa > best.gfa) best = { d, gfa };
     }
   }
   if (!best) return concept(env, 'tower', name, null, lastRingCut ? 'The 6 m fire-road ring around the podium would leave the plot (MR 33 ข้อ 3)' : 'No tower plate ≥ ' + s.minPlateWidthM + ' m wide with a 10 × 10 m roof deck fits under the height plane');
+  const tb = best.d.buildings[0];
+  if (tb.roofZ < HIGHRISE_HEIGHT_M && best.gfa < VERY_LARGE_GFA_M2) {
+    return concept(env, 'tower', name, null, `Stays under 23 m and 10,000 m², so it is not a high-rise (${cap.reason ?? 'parking and FAR limits'}); see the low-rise designs`);
+  }
   return concept(env, 'tower', name, best.d, cap.reason);
 }
 
@@ -539,6 +580,34 @@ function buildLow(env: RecipeEnv, blocksIn: LowBlock[], id: ConceptKind, name: s
   }
   void need;
   return c;
+}
+
+/** A 10.2 m square inside plate p: tries the tower axis and each plate edge direction, centroid and core vertices. */
+function deckOn(env: RecipeEnv, p: P64, ax: { u: Vec2; v: Vec2 }): Ring | null {
+  const f = env.ctx.frame;
+  const cores = f.multi(offset(p, -(MR33.roofDeckM / 2 + 0.2), JoinType.Miter));
+  if (!cores.length) return null;
+  const cands: Vec2[] = [...cores.map((c) => centroid(c.outer)), ...cores.flatMap((c) => c.outer)];
+  const dirs: { u: Vec2; v: Vec2 }[] = [ax];
+  for (const poly of f.multi(p)) {
+    const r = poly.outer;
+    for (let i = 0; i < r.length; i++) {
+      const a = r[i];
+      const b = r[(i + 1) % r.length];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 3) continue;
+      const u: Vec2 = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+      dirs.push({ u, v: [-u[1], u[0]] });
+    }
+  }
+  const h = MR33.roofDeckM / 2 + 0.1;
+  for (const d of dirs) {
+    for (const c of cands) {
+      const sq = orect(c, d, -h, h, -h, h);
+      if (areaM2(difference(f.ringPaths(sq), p)) < 0.01) return sq;
+    }
+  }
+  return null;
 }
 
 function largestPiece(f: RecipeEnv['ctx']['frame'], p: P64): P64 {

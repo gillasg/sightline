@@ -37,8 +37,19 @@ export function App() {
   useEffect(() => {
     let live = true;
     loadContextBuildings().then((b) => live && setBuildings(b)).catch(() => {});
+    // shareable state: ?preset=soi26&type=hotel&mode=concepts&camera=axonometric
+    const q = new URLSearchParams(window.location.search);
+    const st = useApp.getState();
+    const preset = q.get('preset');
+    const type = q.get('type');
+    const mode = q.get('mode');
+    const cam = q.get('camera');
+    if (type === 'condo' || type === 'hotel' || type === 'office' || type === 'retail') st.setBuildingType(type);
+    if (preset === 'soi22' || preset === 'narrow-soi' || preset === 'corner-l' || preset === 'soi26') st.setPreset(preset);
+    if (mode === 'allowed' || mode === 'concepts') st.setMode(mode);
+    if (cam === 'perspective' || cam === 'axonometric') st.setCamera(cam);
     // first real solve (the store starts from the preset fixture frame)
-    useApp.getState().solve();
+    if (!preset && !type) st.solve();
     return () => {
       live = false;
     };

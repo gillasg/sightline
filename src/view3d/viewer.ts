@@ -123,6 +123,8 @@ class ViewerImpl implements Viewer {
   };
   private cameraKind: 'perspective' | 'axonometric' = 'perspective';
   private framed = false;
+  /** Until the user orbits/zooms, re-frame on resize (first layout, rotation). */
+  private userMoved = false;
   private orthoHalfHeight = 90;
 
   private width = 1;
@@ -206,6 +208,9 @@ class ViewerImpl implements Viewer {
     this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
     this.controls.target.set(0, 1.5, 0);
     this.controls.addEventListener('change', this.onControlsChange);
+    this.controls.addEventListener('start', () => {
+      this.userMoved = true;
+    });
 
     // ---- ground ---------------------------------------------------------
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(9000, 9000), this.materials.ground);
@@ -282,6 +287,7 @@ class ViewerImpl implements Viewer {
     this.perspective.aspect = w / h;
     this.perspective.updateProjectionMatrix();
     this.updateOrthoFrustum();
+    if (this.framed && !this.userMoved) this.frame();
     this.invalidate();
   }
 
@@ -429,13 +435,19 @@ class ViewerImpl implements Viewer {
   frame(): void {
     if (this.disposed) return;
     const { cx, cz, radius } = this.fit();
-    const target = new THREE.Vector3(cx, Math.min(24, radius * 0.12), cz);
+    const env = this.result?.envelopes[this.view.regime];
+    const hTop = Math.min(env?.heightCapM ?? 24, 160);
+    const target = new THREE.Vector3(cx, Math.min(hTop * 0.35, 40), cz);
     const camera = this.activeCamera();
     const dir = this.framed ? camera.position.clone().sub(this.controls.target) : DEFAULT_DIR.clone();
     if (dir.lengthSq() < 1e-4) dir.copy(DEFAULT_DIR);
     dir.y = Math.max(dir.y, 0.35);
     dir.normalize();
-    const distance = Math.max(35, (radius * 1.25) / Math.tan((30 * DEG) / 2));
+    // fit by the narrower of the two fields of view (portrait phones are width-bound)
+    const aspect = Math.max(0.2, this.width / this.height);
+    const halfV = (30 * DEG) / 2;
+    const halfFov = Math.min(halfV, Math.atan(Math.tan(halfV) * aspect));
+    const distance = Math.max(35, (radius * 1.15) / Math.tan(halfFov));
     camera.position.copy(target).addScaledVector(dir, distance);
     camera.up.set(0, 1, 0);
     camera.lookAt(target);
@@ -457,7 +469,7 @@ class ViewerImpl implements Viewer {
     const half = Math.hypot(b.maxX - b.minX, b.maxY - b.minY) / 2;
     const env = this.result?.envelopes[this.view.regime];
     const height = env?.heightCapM ?? 24;
-    return { cx, cz, radius: Math.max(12, half + 6, height * 0.32) };
+    return { cx, cz, radius: Math.max(12, half + 6, Math.min(height, 160) * 0.5) };
   }
 
   stats(): ViewerStats {
