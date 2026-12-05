@@ -67,7 +67,7 @@ export function BottomSheet() {
       aria-label="Study panel"
       style={{ height: HEIGHT[sheet], transform: `translateY(${dragY}px)` }}
       className={cn(
-        'fixed inset-x-0 bottom-0 z-30 flex flex-col border-t border-hairline bg-panel shadow-[0_-1px_10px_rgba(31,29,26,0.08)] lg:hidden',
+        'fixed inset-x-0 bottom-0 z-30 flex flex-col border-t border-hairline bg-panel lg:hidden',
         !dragging && 'sl-sheet',
       )}
     >

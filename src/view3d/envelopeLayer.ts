@@ -43,6 +43,9 @@ export class EnvelopeLayer {
     this.group.visible = visible;
   }
 
+  /** Formats m² in the viewer's display unit (set by the viewer). */
+  areaUnit: 'm2' | 'sqwah' | 'sqft' = 'm2';
+
   rebuild(
     result: EngineResult | null,
     regime: Regime,
@@ -52,6 +55,9 @@ export class EnvelopeLayer {
   ): void {
     this.clear();
     if (!result) return;
+    const unit = this.areaUnit;
+    const areaText = (m2: number) =>
+      unit === 'sqwah' ? `${Math.round(m2 / 4).toLocaleString('en-US')} sq wah` : unit === 'sqft' ? `${Math.round(m2 * 10.7639).toLocaleString('en-US')} sq ft` : `${Math.round(m2).toLocaleString('en-US')} m²`;
     const envelope = result.envelopes[regime];
     if (!envelope) return;
 
@@ -69,7 +75,7 @@ export class EnvelopeLayer {
       const merged = mergeOrOne(sliceGeoms);
       if (merged) {
         merged.computeBoundingSphere();
-        const mesh = new THREE.Mesh(merged, materials.envelope);
+        const mesh = new THREE.Mesh(merged, focusRule ? materials.envelopeDim : materials.envelope);
         mesh.renderOrder = 2;
         this.meshGroup.add(mesh);
       }
@@ -77,15 +83,17 @@ export class EnvelopeLayer {
     if (sliceLines.length > 0) {
       const lineGeo = lineSegmentsGeometry(sliceLines);
       if (lineGeo) {
-        const lines = new THREE.LineSegments(lineGeo, materials.envelopeEdge);
+        const lines = new THREE.LineSegments(lineGeo, focusRule ? materials.envelopeEdgeDim : materials.envelopeEdge);
         lines.renderOrder = 3;
         this.meshGroup.add(lines);
       }
     }
 
     // ---- Cutaways: hatched bands, focus rule strong ---------------------
+    const hasFocus = !!focusRule && result.cutaways.some((k) => k.ruleId === focusRule);
     for (const c of result.cutaways) {
       const focused = focusRule === c.ruleId;
+      if (hasFocus && !focused) continue; // a focused carve stands alone
       const mat = focused ? materials.cutawayStrong : materials.cutawayFaint;
       const edgeMat = focused ? materials.cutawayEdge : materials.cutawayEdgeFaint;
       const geoms: THREE.BufferGeometry[] = [];
@@ -137,7 +145,7 @@ export class EnvelopeLayer {
         if (centre) {
           this.cutawayLabels.push({
             ruleId: c.ruleId,
-            text: c.label,
+            text: focused ? `${c.label} · −${areaText(c.costM2)}` : c.label,
             position: new THREE.Vector3(
               (centre.minX + centre.maxX) / 2 - focus.x,
               topZ + 1.7,

@@ -373,7 +373,7 @@ export default function MapView() {
 
       {drawing ? (
         <div className="pointer-events-none absolute inset-x-3 top-[190px] z-[3] flex justify-center lg:top-[140px]">
-          <div className="max-w-[520px] rounded-[2px] border border-flag/60 bg-panel px-2.5 py-1.5 text-center text-[10px] leading-snug text-flag shadow-[0_1px_8px_rgba(31,29,26,0.10)]">
+          <div className="max-w-[520px] rounded-[2px] border border-flag/60 bg-panel px-2.5 py-1.5 text-center text-[10px] leading-snug text-flag">
             {hint ?? 'Click vertices on the map.'}
             <span className="num ml-1 text-ink-2">Placed {vertexCount}.</span>
           </div>

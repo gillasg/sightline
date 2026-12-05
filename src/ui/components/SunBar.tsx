@@ -34,7 +34,7 @@ function ExpandedSun({ mobileClose }: { mobileClose?: () => void }) {
   const setSun = useApp((s) => s.setSun);
 
   return (
-    <div className="rounded-[2px] border border-hairline bg-panel px-3 py-2 shadow-[0_1px_8px_rgba(31,29,26,0.10)]">
+    <div className="rounded-[2px] border border-hairline bg-panel px-3 py-2">
       <div className="flex items-center gap-2">
         <span className="smallcaps text-[9px] leading-none text-ink-2">Sun · Bangkok</span>
         <span className="num text-[13px] font-medium leading-none text-ink">{formatClock(sun.minutes)}</span>
@@ -97,7 +97,7 @@ export function SunBar() {
           type="button"
           onClick={() => setOpen(true)}
           className={cn(
-            'sl-focus flex min-h-[44px] items-center gap-2 rounded-[2px] border border-hairline bg-panel px-3 py-2 shadow-[0_1px_8px_rgba(31,29,26,0.10)] lg:hidden',
+            'sl-focus flex min-h-[44px] items-center gap-2 rounded-[2px] border border-hairline bg-panel px-3 py-2 lg:hidden',
           )}
         >
           <span aria-hidden="true" className="text-[14px] leading-none text-flag">☀</span>

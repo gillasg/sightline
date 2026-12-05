@@ -51,10 +51,17 @@ function hatchMaterial(base: number, line: number, spacing: number, opacity: num
       varying vec3 vPos;
       varying vec3 vNrm;
 
+      // antialiased 45° drafting hatch: line edges use screen-space derivatives, and where the
+      // lines get denser than the pixels the mask fades to its average coverage (no moiré)
       float lineMask(vec2 p) {
-        float f = fract((p.x + p.y) / uSpacing);
+        float u = (p.x + p.y) / uSpacing;
+        float f = fract(u);
         float d = min(f, 1.0 - f);
-        return 1.0 - smoothstep(0.03, 0.085, d);
+        float aa = max(fwidth(u), 1e-4);
+        const float hw = 0.07;
+        float m = 1.0 - smoothstep(hw - aa, hw + aa, d);
+        float dense = smoothstep(0.18, 0.45, aa);
+        return mix(m, 2.0 * hw, dense);
       }
 
       void main() {
@@ -80,6 +87,9 @@ function hatchMaterial(base: number, line: number, spacing: number, opacity: num
 export class ViewMaterials {
   readonly envelope: THREE.MeshStandardMaterial;
   readonly envelopeEdge: THREE.LineBasicMaterial;
+  /** Envelope while a rule's carve is focused: steps back so the carve reads. */
+  readonly envelopeDim: THREE.MeshStandardMaterial;
+  readonly envelopeEdgeDim: THREE.LineBasicMaterial;
   readonly cutawayStrong: THREE.ShaderMaterial;
   readonly cutawayFaint: THREE.ShaderMaterial;
   readonly cutawayEdge: THREE.LineBasicMaterial;
@@ -95,6 +105,7 @@ export class ViewMaterials {
   readonly handleEdge: THREE.MeshBasicMaterial;
   readonly concept: THREE.MeshStandardMaterial;
   readonly conceptParking: THREE.MeshStandardMaterial;
+  readonly roofDeck: THREE.MeshBasicMaterial;
   readonly conceptGhost: THREE.MeshStandardMaterial;
   readonly conceptEdge: THREE.LineBasicMaterial;
   readonly conceptFloor: THREE.LineBasicMaterial;
@@ -120,7 +131,11 @@ export class ViewMaterials {
       opacity: 0.5,
       depthWrite: false,
     });
-    this.cutawayStrong = hatchMaterial(0.04, 0.55, 0.95, 1);
+    this.envelopeDim = this.envelope.clone();
+    this.envelopeDim.opacity = 0.1;
+    this.envelopeEdgeDim = this.envelopeEdge.clone();
+    this.envelopeEdgeDim.opacity = 0.18;
+    this.cutawayStrong = hatchMaterial(0.14, 0.75, 1.2, 1);
     this.cutawayFaint = hatchMaterial(0.002, 0.022, 1.0, 0.4);
     this.cutawayFaint.depthWrite = false;
     this.cutawayEdge = new THREE.LineBasicMaterial({
@@ -161,14 +176,13 @@ export class ViewMaterials {
       color: 0xffffff,
       roughness: 0.9,
       metalness: 0,
-      emissive: 0xffffff,
-      emissiveIntensity: 0.05,
     });
     this.conceptParking = new THREE.MeshStandardMaterial({
       color: COLORS.parking,
       roughness: 1,
       metalness: 0,
     });
+    this.roofDeck = new THREE.MeshBasicMaterial({ color: COLORS.passTint, side: THREE.DoubleSide });
     this.conceptGhost = new THREE.MeshStandardMaterial({
       color: COLORS.concept,
       roughness: 1,

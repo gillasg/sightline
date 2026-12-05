@@ -73,7 +73,8 @@ function ReferenceButton({ touch, full }: { touch?: boolean; full?: boolean }) {
       )}
     >
       <span aria-hidden="true" className="text-ink-2">§</span>
-      Rules &amp; sources
+      <span className={full || touch ? '' : 'hidden min-[1360px]:inline'}>Rules &amp; sources</span>
+      <span className={full || touch ? 'hidden' : 'min-[1360px]:hidden'}>Rules</span>
       <span className="num text-[9px] text-ink-2">{RULES.length}</span>
     </button>
   );
@@ -142,9 +143,9 @@ export function TopBar() {
   return (
     <header className="pointer-events-auto relative z-30 border-b border-hairline bg-panel">
       {/* Wide: the whole study control strip. */}
-      <div className="hidden flex-wrap items-end gap-x-4 gap-y-2 px-4 py-2.5 lg:flex">
+      <div className="hidden flex-nowrap items-end gap-x-3 px-4 py-2.5 lg:flex min-[1360px]:gap-x-4">
         <Brand />
-        <Field label="Plot" className="w-[196px]">
+        <Field label="Plot" className="w-[168px] shrink min-[1360px]:w-[196px]">
           <PresetPicker />
         </Field>
         <Field label="Building">

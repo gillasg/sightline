@@ -23,6 +23,7 @@ export interface Viewport3DProps {
   editable?: boolean;
   sun: Date;
   camera?: 'perspective' | 'axonometric';
+  areaUnit?: 'm2' | 'sqwah' | 'sqft';
   onPlotChange(ring: Ring, o: { commit: boolean }): void;
   onRefuse(msg: string): void;
   onPinClick?(ruleId: RuleId): void;
@@ -130,6 +131,11 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
   useEffect(() => {
     viewerRef.current?.setCamera(camera);
   }, [camera]);
+
+  const areaUnit = props.areaUnit ?? 'm2';
+  useEffect(() => {
+    viewerRef.current?.setAreaUnit(areaUnit);
+  }, [areaUnit]);
 
   return (
     <div

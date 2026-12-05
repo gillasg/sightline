@@ -155,7 +155,9 @@ function RuleList() {
   const setFocusRule = useApp((s) => s.setFocusRule);
   const rulesOff = useApp((s) => s.settings.rulesOff);
   const toggleRuleOff = useApp((s) => s.toggleRuleOff);
+  const unit = useApp((s) => s.settings.areaUnit);
   const rows = buildRuleRows(result.rules);
+  const costOf = (id: string) => result.cutaways.find((c) => c.ruleId === id)?.costM2 ?? null;
 
   return (
     <section>
@@ -165,12 +167,13 @@ function RuleList() {
           const isFocus = focusRule === def.id;
           const isOff = app.status === 'off' || rulesOff.includes(def.id);
           const binding = app.status === 'binding';
+          const cost = costOf(def.id);
           return (
             <div
               key={def.id}
               className={cn(
                 'rounded-[2px] border border-l-2 px-2 py-1.5 transition-colors',
-                isFocus ? 'border-ink border-l-ink bg-card/40' : 'border-hairline border-l-transparent hover:bg-card/30',
+                isFocus ? 'border-fail/60 border-l-fail bg-fail-tint/25' : 'border-hairline border-l-transparent hover:bg-card/30',
                 isOff && 'bg-fail/5',
               )}
             >
@@ -200,10 +203,32 @@ function RuleList() {
                       >
                         {isOff ? 'off · not legal' : app.status === 'applies' ? 'applies' : app.status === 'na' ? 'n/a' : 'binding'}
                       </span>
+                      {cost !== null && cost >= 0.5 ? (
+                        <span className="num ml-auto text-[10px] text-fail" title="Floor area this rule carves out of the envelope">
+                          −{formatArea(cost, unit)}
+                        </span>
+                      ) : null}
                       {!def.isLaw ? <Chip tone="flag">not law</Chip> : null}
                       {app.reading ? <Chip tone="flag">reading: {app.reading}</Chip> : null}
                     </div>
                     <div className="num mt-0.5 text-[10px] leading-snug text-ink-2">{app.value}</div>
+                    {isFocus && cost !== null ? (
+                      <div className="mt-1 flex items-start gap-1.5">
+                        <span aria-hidden="true" className="hatch-fail mt-0.5 h-3 w-3 shrink-0 border border-fail/60" />
+                        <span className="text-[10px] leading-snug text-fail">
+                          Carved out in 3D: −{formatArea(cost, unit)} of floor area.
+                        </span>
+                      </div>
+                    ) : null}
+                    {isFocus
+                      ? def.clauses
+                          .filter((c) => c.th)
+                          .map((c) => (
+                            <p key={c.short} className="mt-1 border-l border-hairline pl-1.5 text-[10px] leading-snug text-ink-2">
+                              <span className="text-ink">{c.short}</span> · {c.th}
+                            </p>
+                          ))
+                      : null}
                   </button>
                   <div className="mt-1 flex flex-wrap items-center gap-1">
                     {def.clauses.map((clause) => (
@@ -384,7 +409,7 @@ function DesignAssumptions() {
 
   return (
     <section>
-      <SectionTitle hint="editable">Floors and plates</SectionTitle>
+      <SectionTitle hint={<Chip tone="flag" title="Design assumptions, not law">assumed · editable</Chip>}>Floors and plates</SectionTitle>
       <div className="space-y-1.5">
         <NumberSetting
           label="Ground floor"
@@ -424,7 +449,7 @@ export function AllowedPanel() {
   return (
     <div className="space-y-5">
       <section>
-        <SectionTitle hint="hypothetical plot">Plot</SectionTitle>
+        <SectionTitle hint={<Chip tone="flag" title={presetId === 'custom' ? 'Drawn by you; not a surveyed title deed' : 'A study plot drawn on real roads; not a real land title'}>{presetId === 'custom' ? 'drawn plot · estimate' : 'hypothetical plot'}</Chip>}>Plot</SectionTitle>
         <div className="flex items-end justify-between gap-3">
           <div>
             <div className="num text-[20px] font-medium leading-none tracking-tight text-ink">

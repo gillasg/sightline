@@ -29,6 +29,7 @@ export function App() {
   const focusRule = useApp((s) => s.focusRule);
   const camera = useApp((s) => s.camera);
   const sun = useApp((s) => s.sun);
+  const areaUnit = useApp((s) => s.settings.areaUnit);
   const setPlot = useApp((s) => s.setPlot);
   const setFlash = useApp((s) => s.setFlash);
   const setFocusRule = useApp((s) => s.setFocusRule);
@@ -48,6 +49,8 @@ export function App() {
     if (preset === 'soi22' || preset === 'narrow-soi' || preset === 'corner-l' || preset === 'soi26') st.setPreset(preset);
     if (mode === 'allowed' || mode === 'concepts') st.setMode(mode);
     if (cam === 'perspective' || cam === 'axonometric') st.setCamera(cam);
+    const focus = q.get('focus');
+    if (focus) st.setFocusRule(focus as RuleId);
     // first real solve (the store starts from the preset fixture frame)
     if (!preset && !type) st.solve();
     return () => {
@@ -79,6 +82,7 @@ export function App() {
           editable={mode === 'allowed'}
           sun={sunAt}
           camera={camera}
+          areaUnit={areaUnit}
           onPlotChange={onPlotChange}
           onRefuse={onRefuse}
           onPinClick={onRule}

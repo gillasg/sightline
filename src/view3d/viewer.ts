@@ -61,6 +61,7 @@ export interface Viewer {
   setCamera(kind: 'perspective' | 'axonometric'): void;
   frame(): void;
   setSafeInsets(i: SafeInsets): void;
+  setAreaUnit(u: 'm2' | 'sqwah' | 'sqft'): void;
   stats(): ViewerStats;
   dispose(): void;
 }
@@ -438,6 +439,14 @@ class ViewerImpl implements Viewer {
       this.controls.maxZoom = Infinity;
     }
     this.controls.update();
+    this.invalidate();
+  }
+
+  setAreaUnit(u: 'm2' | 'sqwah' | 'sqft'): void {
+    if (this.disposed || this.envelopeLayer.areaUnit === u) return;
+    this.envelopeLayer.areaUnit = u;
+    this.rebuildEnvelope();
+    this.refreshLabels();
     this.invalidate();
   }
 

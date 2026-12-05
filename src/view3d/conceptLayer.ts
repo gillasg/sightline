@@ -96,6 +96,22 @@ export class ConceptLayer {
           floorPairs.push(...floorLineSegments(prism.footprint.outer, focus, prism.z0, prism.z1, prism.floors, prism.footprint.holes));
         }
       }
+      // 10 × 10 m open roof deck (MR 33 ข้อ 29) on high-rise roofs
+      if (!ghost && building.roofDeck && building.roofDeck.length >= 3) {
+        const dg = planarGeometry([{ outer: building.roofDeck, holes: [] }], focus, building.roofZ + 0.06);
+        if (dg) {
+          const deck = new THREE.Mesh(dg, materials.roofDeck);
+          deck.renderOrder = 8;
+          this.group.add(deck);
+        }
+        const outline = multiPolygonContourSegments([{ outer: building.roofDeck, holes: [] }], focus, building.roofZ + 0.08);
+        const og = lineSegmentsGeometry(outline);
+        if (og) {
+          const l = new THREE.LineSegments(og, materials.conceptEdge);
+          l.renderOrder = 9;
+          this.group.add(l);
+        }
+      }
     }
 
     if (!ghost && floorPairs.length > 0) {
@@ -121,7 +137,9 @@ export class ConceptLayer {
     const g = extrudeRing(prism.footprint.outer, focus, z0, z1, prism.footprint.holes);
     if (!g) return;
     g.computeBoundingSphere();
-    const useMat = ghost ? bodyMat : prism.use === 'parking' ? materials.conceptParking : materials.concept;
+    // podium (lobby + parking) in warm stone, use floors in white card: reads like a study model
+    const podium = prism.use === 'parking' || prism.use === 'lobby';
+    const useMat = ghost ? bodyMat : podium ? materials.conceptParking : materials.concept;
     const mesh = new THREE.Mesh(g, useMat);
     mesh.castShadow = !ghost;
     mesh.receiveShadow = !ghost;
