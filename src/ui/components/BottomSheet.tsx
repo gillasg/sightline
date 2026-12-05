@@ -109,7 +109,12 @@ export function BottomSheet() {
         </button>
       </div>
 
-      <div className="sl-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]">
+      <div
+        className={cn(
+          'sl-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain pb-[env(safe-area-inset-bottom)]',
+          sheet === 'peek' && !dragging && 'invisible',
+        )}
+      >
         <PanelContent />
       </div>
     </section>

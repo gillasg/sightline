@@ -91,6 +91,7 @@ export class LabelLayer {
   layout(camera: THREE.Camera, width: number, height: number, inset: SafeInsets = NO_INSETS): void {
     const v = new THREE.Vector3();
     const pad = 6;
+    const placed: { el: HTMLDivElement; x: number; y: number; w: number; h: number; y1: number }[] = [];
     for (const it of this.items) {
       v.copy(it.position).project(camera);
       const visible = v.z > -1 && v.z < 1 && v.x > -1.15 && v.x < 1.15 && v.y > -1.15 && v.y < 1.15;
@@ -105,8 +106,23 @@ export class LabelLayer {
       const x1 = width - inset.right - pad - w / 2;
       const y0 = inset.top + pad + h / 2; // labels are centred (translate -50%)
       const y1 = height - inset.bottom - pad - h / 2;
-      it.el.style.left = `${x1 > x0 ? Math.min(x1, Math.max(x0, x)) : x}px`;
-      it.el.style.top = `${y1 > y0 ? Math.min(y1, Math.max(y0, y)) : y}px`;
+      const cx = x1 > x0 ? Math.min(x1, Math.max(x0, x)) : x;
+      const cy = y1 > y0 ? Math.min(y1, Math.max(y0, y)) : y;
+      placed.push({ el: it.el, x: cx, y: cy, w, h, y1 });
+    }
+    // de-collide: walk top to bottom and push any callout that overlaps one
+    // already placed down just below it (clamped to the visible region)
+    placed.sort((a, b) => a.y - b.y);
+    for (let i = 0; i < placed.length; i++) {
+      const a = placed[i];
+      for (let j = 0; j < i; j++) {
+        const b = placed[j];
+        const ox = Math.abs(a.x - b.x) < (a.w + b.w) / 2 + 2;
+        const oy = Math.abs(a.y - b.y) < (a.h + b.h) / 2 + 2;
+        if (ox && oy) a.y = Math.min(a.y1, b.y + (a.h + b.h) / 2 + 3);
+      }
+      a.el.style.left = `${a.x}px`;
+      a.el.style.top = `${a.y}px`;
     }
   }
 

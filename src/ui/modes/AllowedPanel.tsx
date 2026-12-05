@@ -64,7 +64,7 @@ function RegimeColumn({
         <p className="mt-2 text-[10px] leading-snug text-fail">Not available{envelope.reason ? `: ${envelope.reason}` : ''}</p>
       ) : (
         <div className="mt-2 space-y-1">
-          <KeyValue label="Legal GFA · FAR 8" value={formatArea(envelope.maxGfaLegal, unit)} />
+          <KeyValue label="Max legal GFA" value={formatArea(envelope.maxGfaLegal, unit)} />
           <KeyValue
             label="Practical"
             value={formatAreaPair(envelope.maxGfaPractical, envelope.maxGfaLegal, unit)}
