@@ -203,8 +203,9 @@ function siteEls(env: RecipeEnv, kind: SiteElement['kind'], p: P64): SiteElement
 // parking
 // ---------------------------------------------------------------------------
 /** Spaces required for a design with use floor area U and parking area P (circular base solved by iteration). */
-function spacesFor(env: RecipeEnv, useArea: number, parkingArea: number, heightM: number, units: number, rooms: number): number {
-  const base = env.s.interpretations.parkingBaseIncludesParking ? useArea + parkingArea : useArea;
+function spacesFor(env: RecipeEnv, useArea: number, parkingArea: number, heightM: number, units: number, rooms: number, otherArea = 0): number {
+  // base = all floor area (lobby etc. in otherArea), parking floors only under the #18 "include" reading
+  const base = (env.s.interpretations.parkingBaseIncludesParking ? useArea + parkingArea : useArea) + otherArea;
   return parkingRequired({
     type: env.type, baseGfa: base, heightM, useArea: { [useOf(env.type)]: useArea }, units, avgUnitM2: env.s.avgUnitM2, rooms,
   }).required;
@@ -262,7 +263,7 @@ export function schedule(env: RecipeEnv, d: Design): AreaSchedule {
   const net = (useArea * env.s.efficiencyPct) / 100;
   const units = Math.floor(net / env.s.avgUnitM2);
   const parkingProvided = d.parking.podium + d.parking.surface + d.parking.basement;
-  const req = spacesFor(env, useArea, byUse.parking ?? 0, h, units, units);
+  const req = spacesFor(env, useArea, byUse.parking ?? 0, h, units, units, (byUse.lobby ?? 0) + (byUse.plant ?? 0));
   return {
     gfaTotal: gfa, gfaByUse: byUse, far: gfa / Math.max(1, env.ctx.plotAreaM2), footprintM2: coverM2,
     openSpaceM2: env.ctx.plotAreaM2 - coverM2, permeableM2: perm, heightM: h, floors,
@@ -427,7 +428,7 @@ export function towerRecipe(env: RecipeEnv): Concept {
           if (U > cap.cap + 0.5) continue;
           if (U + P + LOBBY_M2 > env.farTotal) continue;
           const units = unitsFor(env, U);
-          const need = spacesFor(env, U, P, podH + n * s.upperFloorM, units, units);
+          const need = spacesFor(env, U, P, podH + n * s.upperFloorM, units, units, LOBBY_M2);
           const have = carsPerFloor * k + Math.floor((Ap - LOBBY_M2) / s.parkingM2PerCar);
           if (have >= need) {
             if (!chosen || U > chosen.U + 0.5) chosen = { n, k, U, plates: plates.slice(0, n) };
@@ -850,7 +851,17 @@ export function retailBlockRecipe(env: RecipeEnv): Concept {
 // ---------------------------------------------------------------------------
 export function runRecipes(env: RecipeEnv): Concept[] {
   if (env.type === 'retail') return [shophouseRecipe(env), retailBlockRecipe(env)];
-  return [towerRecipe(env), lowriseBlockRecipe(env), lowriseClusterRecipe(env)];
+  return [towerRecipe(env), lowriseBlockRecipe(env), clusterWithFallback(env)];
+}
+
+/** Split cluster; on tight plots retries with 12 m plates (a design assumption, flagged — not law). */
+function clusterWithFallback(env: RecipeEnv): Concept {
+  const c = lowriseClusterRecipe(env);
+  if (c.status === 'ok' || env.s.minPlateWidthM <= 12) return c;
+  const c12 = lowriseClusterRecipe({ ...env, s: { ...env.s, minPlateWidthM: 12 } });
+  if (c12.status !== 'ok') return c;
+  c12.reason = [c12.reason, `Plates narrower than your ${env.s.minPlateWidthM} m minimum (12 m used)`].filter(Boolean).join(' · ');
+  return c12;
 }
 
 export type { Polygon };

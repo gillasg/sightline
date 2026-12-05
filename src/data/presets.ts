@@ -65,7 +65,7 @@ export const PRESETS: PresetPlot[] = [
   {
     id: 'corner-l',
     name: 'L-shaped corner plot — Soi 22 × Soi Sai Nam Thip 2',
-    shows: 'Two frontages; the wider 11 m road sets the height plane (MR 55 ข้อ 45–46).',
+    shows: "Two frontages; by default each edge's height plane is measured from its own road (Ord. 49); the wider-road reading (MR 55 ข้อ 45–46) is a switch.",
     plot: CORNER,
     focus: ringCentroid(CORNER),
     hypothetical: true,

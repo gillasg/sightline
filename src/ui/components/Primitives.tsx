@@ -145,7 +145,7 @@ export function KeyValue({
   return (
     <div className={cn('flex items-baseline justify-between gap-3', className)}>
       <span className="text-[10px] text-ink-2">{label}</span>
-      <span className={cn('num text-right text-[11px] text-ink', valueClassName)}>{value}</span>
+      <span className={cn('num whitespace-nowrap text-right text-[11px] text-ink', valueClassName)}>{value}</span>
     </div>
   );
 }

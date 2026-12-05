@@ -71,7 +71,7 @@ function RegimeColumn({
           />
           <KeyValue label="Height cap" value={formatLength(envelope.heightCapM)} />
           <KeyValue
-            label={envelope.fullAtM < envelope.heightCapM - 0.05 ? 'FAR full at (full plate)' : 'Floors'}
+            label={envelope.fullAtM < envelope.heightCapM - 0.05 ? 'FAR fills at' : 'Floors'}
             value={envelope.fullAtM < envelope.heightCapM - 0.05 ? `${formatLength(envelope.fullAtM)} · ${formatNumber(envelope.floors)} fl` : formatNumber(envelope.floors)}
           />
           <KeyValue label="Footprint cap" value={formatArea(envelope.footprintCapM2, unit)} />

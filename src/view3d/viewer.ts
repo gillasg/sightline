@@ -29,6 +29,7 @@ import { ConceptLayer } from './conceptLayer';
 import { GhostLayer } from './ghostLayer';
 import { PlotLayer } from './plotLayer';
 import { LabelLayer, type SafeInsets } from './labels';
+import { RoadEdgeLayer } from './roadEdgeLayer';
 import { nearestHandle, HANDLE_HIT_RADIUS_PX } from './handles';
 
 export interface ViewerOptions {
@@ -100,6 +101,7 @@ class ViewerImpl implements Viewer {
 
   private context: ContextLayer | null = null;
   private ghostLayer = new GhostLayer();
+  private roadEdgeLayer = new RoadEdgeLayer();
   private envelopeLayer = new EnvelopeLayer();
   private conceptLayer = new ConceptLayer();
   private plotLayer: PlotLayer;
@@ -237,6 +239,7 @@ class ViewerImpl implements Viewer {
 
     this.plotLayer = new PlotLayer(this.materials);
     this.scene.add(
+      this.roadEdgeLayer.group,
       this.ghostLayer.group,
       this.envelopeLayer.group,
       this.conceptLayer.group,
@@ -564,6 +567,7 @@ class ViewerImpl implements Viewer {
   }
 
   private rebuildEnvelope(): void {
+    this.roadEdgeLayer.rebuild(this.result, this.focus, this.materials);
     this.envelopeLayer.rebuild(
       this.result,
       this.view.regime,

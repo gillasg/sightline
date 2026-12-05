@@ -8,8 +8,18 @@ import type { RuleId } from '../contracts/rules';
 import type { ContextBuilding } from '../contracts/site';
 import { AppShell } from '../ui';
 import { Viewport3D } from '../view3d';
-import { loadContextBuildings } from '../../fixtures';
+import { loadSiteData, loadTiles } from '../data/loader';
 import { shownRegime, useApp } from './store';
+
+function centroidOf(r: Ring): Vec2 {
+  let x = 0;
+  let y = 0;
+  for (const p of r) {
+    x += p[0];
+    y += p[1];
+  }
+  return r.length ? [x / r.length, y / r.length] : [0, 0];
+}
 
 /** Bangkok local date + minutes after midnight → Date (UTC+7, no DST). */
 function sunDate(date: string, minutes: number): Date {
@@ -35,9 +45,37 @@ export function App() {
   const setFocusRule = useApp((s) => s.setFocusRule);
 
   const [buildings, setBuildings] = useState<ContextBuilding[]>([]);
+  const dataBase = import.meta.env.BASE_URL;
+
+  // context tiles around the plot (250 m baked tiles): centre snapped to a 200 m grid,
+  // so small drags never refetch
+  const c0 = centroidOf(plot);
+  const gx = Math.round(c0[0] / 200) * 200;
+  const gy = Math.round(c0[1] / 200) * 200;
+  const tileCentre = useMemo<Vec2>(() => [gx, gy], [gx, gy]);
   useEffect(() => {
     let live = true;
-    loadContextBuildings().then((b) => live && setBuildings(b)).catch(() => {});
+    const R = 450;
+    loadTiles({ minX: tileCentre[0] - R, minY: tileCentre[1] - R, maxX: tileCentre[0] + R, maxY: tileCentre[1] + R }, dataBase)
+      .then((tiles) => {
+        if (!live) return;
+        const seen = new Set<string>();
+        const out: ContextBuilding[] = [];
+        for (const t of tiles) for (const b of t.buildings) if (!seen.has(b.id)) { seen.add(b.id); out.push(b); }
+        setBuildings(out);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [tileCentre, dataBase]);
+
+  useEffect(() => {
+    let live = true;
+    // the site pack (zones, roads, special areas) is only needed for edits: load it after first paint
+    const t = window.setTimeout(() => {
+      loadSiteData(dataBase).then((d) => live && useApp.getState().setSiteData(d)).catch(() => {});
+    }, 600);
     // shareable state: ?preset=soi26&type=hotel&mode=concepts&camera=axonometric
     const q = new URLSearchParams(window.location.search);
     const st = useApp.getState();
@@ -49,16 +87,22 @@ export function App() {
     if (preset === 'soi22' || preset === 'narrow-soi' || preset === 'corner-l' || preset === 'soi26') st.setPreset(preset);
     if (mode === 'allowed' || mode === 'concepts') st.setMode(mode);
     if (cam === 'perspective' || cam === 'axonometric') st.setCamera(cam);
+    const tm = /^(\d{1,2}):(\d{2})$/.exec(q.get('time') ?? '');
+    if (tm) st.setSun({ minutes: Math.min(19 * 60, Math.max(6 * 60, +tm[1] * 60 + +tm[2])) });
     const focus = q.get('focus');
     if (focus) st.setFocusRule(focus as RuleId);
     // first real solve (the store starts from the preset fixture frame)
     if (!preset && !type) st.solve();
     return () => {
       live = false;
+      window.clearTimeout(t);
     };
-  }, []);
+  }, [dataBase]);
 
-  const viewRoads = useMemo(() => roads.map((r) => ({ centreline: r.centreline as Vec2[], width: r.rowWidth })), [roads]);
+  const viewRoads = useMemo(() => {
+    const near = (r: (typeof roads)[number]) => r.centreline.some((p) => Math.abs(p[0] - tileCentre[0]) < 520 && Math.abs(p[1] - tileCentre[1]) < 520);
+    return roads.filter(near).map((r) => ({ centreline: r.centreline as Vec2[], width: r.rowWidth }));
+  }, [roads, tileCentre]);
   const roadEdgeIndices = useMemo(() => site.edges.filter((e) => e.kind === 'road').map((e) => e.edgeIndex), [site.edges]);
   const sunAt = useMemo(() => sunDate(sun.date, sun.minutes), [sun.date, sun.minutes]);
   const onPlotChange = useCallback((ring: Ring, o: { commit: boolean }) => setPlot(ring, o), [setPlot]);

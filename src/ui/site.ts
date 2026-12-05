@@ -4,7 +4,8 @@
  * Preset names come from the fixtures; zone and provenance come from the
  * store's resolved SiteContext.
  */
-import { FIXTURES, type FixtureId } from '../../fixtures';
+import { PRESETS as DATA_PRESETS } from '../data/presets';
+import type { LazyFixtureId } from '../../fixtures/lazy';
 import type { BuildingType } from '../contracts/engine';
 import type { PresetId } from '../app/store';
 import type { PresetPlot, SiteContext } from '../contracts/site';
@@ -19,11 +20,11 @@ export interface PresetInfo {
 
 export const PRESETS: PresetInfo[] = PRESET_ORDER.map((id) => ({
   id,
-  name: FIXTURES[id].meta.name,
-  shows: FIXTURES[id].meta.shows,
+  name: DATA_PRESETS.find((p) => p.id === id)!.name,
+  shows: DATA_PRESETS.find((p) => p.id === id)!.shows,
 }));
 
-export function fixtureIdFor(presetId: PresetId, buildingType: BuildingType): FixtureId | null {
+export function fixtureIdFor(presetId: PresetId, buildingType: BuildingType): LazyFixtureId | null {
   if (presetId === 'custom') return null;
   if (presetId === 'soi22' && buildingType === 'retail') return 'soi22-retail';
   return presetId;

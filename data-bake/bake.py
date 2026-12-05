@@ -1116,29 +1116,10 @@ def main():
     for road in roads:
         project_for_road(road)
 
-    # continuity: best effort endpoint graph
+    # continuity (MR 33 ข้อ 2): ends matched against any segment, see continuity.py
+    import continuity
+    continuity.apply(roads)
     for road in roads:
-        pts = road["centreline"]
-        ends = [pts[0], pts[-1]]
-        verdict = "unknown"
-        for other in roads:
-            if other is road:
-                continue
-            op = other["centreline"]
-            near = False
-            for e in ends:
-                for p in (op[0], op[-1]):
-                    if math.hypot(e[0] - p[0], e[1] - p[1]) < 20:
-                        near = True
-                        break
-                if near:
-                    break
-            if near:
-                if other["rowWidth"] >= 10:
-                    verdict = "yes"
-                    break
-                verdict = "no"
-        road["continuity10m"] = verdict
         road.pop("_source", None)
 
     # ---- special areas / stations -----------------------------------------

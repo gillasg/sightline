@@ -18,7 +18,8 @@ export const COLORS = {
   flag: 0xb08a3e,
   card: 0xe8e3d9,
   ground: 0xf1ece2,
-  road: 0xdfd8cb,
+  road: 0xcdc3b1, // ROW strip: distinct from paper ground
+  roadAbut: 0xbfb39d, // the plot's own road ROW
   envelope: 0xb7c6a9, // sage tint: the allowed volume
   concept: 0xfdfbf6,
   parking: 0xe2dccf,
@@ -106,6 +107,12 @@ export class ViewMaterials {
   readonly concept: THREE.MeshStandardMaterial;
   readonly conceptParking: THREE.MeshStandardMaterial;
   readonly roofDeck: THREE.MeshBasicMaterial;
+  /** Plot-side ROW boundary (site-plan ink line). */
+  readonly rowEdge: THREE.LineBasicMaterial;
+  /** Far ROW edge: where the 2:1 height plane starts (dashed brick). */
+  readonly farRowEdge: THREE.LineDashedMaterial;
+  readonly centreline: THREE.LineDashedMaterial;
+  readonly roadAbut: THREE.MeshStandardMaterial;
   readonly conceptGhost: THREE.MeshStandardMaterial;
   readonly conceptEdge: THREE.LineBasicMaterial;
   readonly conceptFloor: THREE.LineBasicMaterial;
@@ -183,6 +190,10 @@ export class ViewMaterials {
       metalness: 0,
     });
     this.roofDeck = new THREE.MeshBasicMaterial({ color: COLORS.passTint, side: THREE.DoubleSide });
+    this.roadAbut = new THREE.MeshStandardMaterial({ color: COLORS.roadAbut, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    this.rowEdge = new THREE.LineBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.85 });
+    this.farRowEdge = new THREE.LineDashedMaterial({ color: COLORS.fail, dashSize: 2.2, gapSize: 1.2 });
+    this.centreline = new THREE.LineDashedMaterial({ color: COLORS.ink2, dashSize: 3.0, gapSize: 1.2, transparent: true, opacity: 0.6 });
     this.conceptGhost = new THREE.MeshStandardMaterial({
       color: COLORS.concept,
       roughness: 1,

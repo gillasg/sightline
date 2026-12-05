@@ -12,7 +12,9 @@ import type { Interpretations, RuleId } from '../contracts/rules';
 import type { PresetPlot } from '../contracts/site';
 import type { SiteContext, Road } from '../contracts/site';
 import { defaultSettings } from '../contracts/defaults';
-import { FIXTURES, type FixtureId } from '../../fixtures';
+import { SOI22, loadFixture, type LazyFixtureId } from '../../fixtures/lazy';
+import type { SiteData } from '../data/types';
+import { resolveSite } from '../data/resolveSite';
 import { EngineBridge } from './bridge';
 import { reresolve } from './site';
 
@@ -81,6 +83,9 @@ export interface AppState {
   setSun(s: Partial<SunState>): void;
   setFlash(msg: string | null): void;
   setRoads(roads: Road[]): void;
+  /** Baked site pack (zones, roads, special areas, stations); null until loaded. */
+  siteData: SiteData | null;
+  setSiteData(d: SiteData): void;
   setSite(site: SiteContext): void;
   /** Push the current inputs to the engine worker. */
   solve(): void;
@@ -91,7 +96,7 @@ function bangkokToday(): SunState {
   return { date: now.toISOString().slice(0, 10), minutes: 15 * 60 };
 }
 
-function fixtureFor(id: PresetId, t: BuildingType): FixtureId | null {
+function fixtureFor(id: PresetId, t: BuildingType): LazyFixtureId | null {
   if (id === 'custom') return null;
   if (id === 'soi22' && t === 'retail') return 'soi22-retail';
   return id;
@@ -128,17 +133,23 @@ export const useApp = create<AppState>((set, get) => {
     set({ ...patch, rev: get().rev + 1 });
     get().solve();
   };
-  const loadFixture = (id: PresetId, t: BuildingType) => {
+  /** Paint the preset's fixture frame (lazy chunk), then solve live. */
+  const showPreset = (id: PresetId, t: BuildingType) => {
     const fid = fixtureFor(id, t);
-    if (!fid) return;
-    const fx = FIXTURES[fid];
-    // instant first frame from the fixture; the worker replaces it right after
-    const same = fx.input.buildingType === t;
-    set({ result: same ? fx.result : { ...fx.result, concepts: null }, checks: same ? fx.checks : [], site: fx.input.site, plot: fx.input.plot, conceptsStale: true });
+    if (!fid) {
+      bump({});
+      return;
+    }
+    loadFixture(fid)
+      .then((fx) => {
+        if (get().presetId !== id) return; // user moved on
+        const same = fx.input.buildingType === t;
+        set({ result: same ? fx.result : { ...fx.result, concepts: null }, checks: same ? fx.checks : [], site: fx.input.site, plot: fx.input.plot, conceptsStale: true });
+        bump({});
+      })
+      .catch(() => bump({}));
   };
-  const initial = FIXTURES.soi22;
-  const allRoads = new Map<string, Road>();
-  for (const f of Object.values(FIXTURES)) for (const r of f.input.site.roads) allRoads.set(r.id, r);
+  const initial = SOI22;
   return {
     presetId: 'soi22',
     plot: initial.input.plot,
@@ -156,7 +167,8 @@ export const useApp = create<AppState>((set, get) => {
     sun: bangkokToday(),
     rev: 1,
     site: initial.input.site,
-    roads: [...allRoads.values()],
+    roads: initial.input.site.roads,
+    siteData: null,
     solving: false,
     conceptsStale: false,
     engineError: null,
@@ -172,12 +184,16 @@ export const useApp = create<AppState>((set, get) => {
     },
     setPreset(id) {
       set({ presetId: id, overrides: [], focusRule: null });
-      loadFixture(id, get().buildingType);
-      bump({});
+      showPreset(id, get().buildingType);
     },
     setPlot(plot) {
-      const site = reresolve(plot, get().site, get().roads);
+      const data = get().siteData;
+      // baked resolver once the pack is in; nearby-road matcher until then
+      const site = data ? resolveSite(plot, data, get().site) : reresolve(plot, get().site, get().roads);
       bump({ plot, site, presetId: 'custom', flash: null });
+    },
+    setSiteData(d) {
+      set({ siteData: d, roads: d.roads });
     },
     setBuildingType(t) {
       const s = defaultSettings(t);

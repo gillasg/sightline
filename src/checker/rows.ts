@@ -849,9 +849,12 @@ export function buildRows(input: CheckInput, model: CheckModel): CheckRow[] {
       const req = shophouseParking(ground.length, areas, totalGfa, model.maxHeightM);
       return row('parking', passFail(model.parkingProvided + EPS >= req), model.parkingProvided, req, 'spaces', '>=', `Provided ${model.parkingProvided} vs ${req} required (shophouse: 1 per unit, Ord. 84(11)).`);
     }
+    // Q18 switch: the 1-per-120 m² base includes parking floors unless the user reads it otherwise
+    const includeParking = settings?.interpretations?.parkingBaseIncludesParking !== false;
+    const parkingGfa = model.gfaByUse.parking ?? 0;
     const demand = parkingRequired({
       type,
-      baseGfa: totalGfa,
+      baseGfa: includeParking ? totalGfa : Math.max(0, totalGfa - parkingGfa),
       heightM: model.maxHeightM,
       useArea: model.gfaByUse,
       units: model.units,
