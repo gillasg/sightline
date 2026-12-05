@@ -1,0 +1,21 @@
+# secrets and private files — never commit
+.private/
+.env
+.env.*
+*.pem
+# build / deps
+node_modules/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+# python
+__pycache__/
+.venv/
+# data bake intermediates
+data-bake/cache/
+# os/editor
+.DS_Store
+*.swp
+research/tools/
+BRIEF.md
