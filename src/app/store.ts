@@ -1,7 +1,7 @@
 /**
  * App store (owned by the lead). UI components read state and call actions;
- * they never compute law or geometry. Until the engine worker is wired in,
- * `solve` serves fixtures for presets (fixture mode).
+ * they never compute law or geometry. Presets paint an instant first frame
+ * from their fixture; every change then goes to the engine worker.
  */
 import { create } from 'zustand';
 import type { Ring } from '../contracts/geometry';
@@ -133,7 +133,8 @@ export const useApp = create<AppState>((set, get) => {
     if (!fid) return;
     const fx = FIXTURES[fid];
     // instant first frame from the fixture; the worker replaces it right after
-    set({ result: fx.result, checks: fx.checks, site: fx.input.site, plot: fx.input.plot, conceptsStale: true });
+    const same = fx.input.buildingType === t;
+    set({ result: same ? fx.result : { ...fx.result, concepts: null }, checks: same ? fx.checks : [], site: fx.input.site, plot: fx.input.plot, conceptsStale: true });
   };
   const initial = FIXTURES.soi22;
   const allRoads = new Map<string, Road>();
