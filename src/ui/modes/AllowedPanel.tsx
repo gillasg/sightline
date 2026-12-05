@@ -365,7 +365,7 @@ function NumberSetting({
             const parsed = Number.parseFloat(event.target.value);
             if (Number.isFinite(parsed)) onChange(parsed);
           }}
-          className="num sl-focus h-[32px] w-16 rounded-[2px] border border-hairline bg-panel px-1.5 text-right text-[11px] text-ink lg:h-[26px]"
+          className="num sl-focus h-[44px] w-16 rounded-[2px] border border-hairline bg-panel px-1.5 text-right text-[11px] text-ink lg:h-[26px]"
         />
         <span className="w-3 text-[10px] text-ink-2">m</span>
       </span>
