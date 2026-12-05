@@ -137,9 +137,9 @@ export class ConceptLayer {
     const g = extrudeRing(prism.footprint.outer, focus, z0, z1, prism.footprint.holes);
     if (!g) return;
     g.computeBoundingSphere();
-    // podium (lobby + parking) in warm stone, use floors in white card: reads like a study model
-    const podium = prism.use === 'parking' || prism.use === 'lobby';
-    const useMat = ghost ? bodyMat : podium ? materials.conceptParking : materials.concept;
+    // parking in cool flat stone grey, lobby in warm stone, saleable floors in basswood:
+    // parking drag reads at a glance, like a study model
+    const useMat = ghost ? bodyMat : prism.use === 'parking' ? materials.conceptParking : prism.use === 'lobby' ? materials.conceptLobby : materials.concept;
     const mesh = new THREE.Mesh(g, useMat);
     mesh.castShadow = !ghost;
     mesh.receiveShadow = !ghost;

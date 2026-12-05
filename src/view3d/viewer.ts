@@ -30,6 +30,7 @@ import { GhostLayer } from './ghostLayer';
 import { PlotLayer } from './plotLayer';
 import { LabelLayer, type SafeInsets } from './labels';
 import { RoadEdgeLayer } from './roadEdgeLayer';
+import { SectionLayer, type SectionCut3D } from './sectionLayer';
 import { nearestHandle, HANDLE_HIT_RADIUS_PX } from './handles';
 
 export interface ViewerOptions {
@@ -63,6 +64,7 @@ export interface Viewer {
   frame(): void;
   setSafeInsets(i: SafeInsets): void;
   setAreaUnit(u: 'm2' | 'sqwah' | 'sqft'): void;
+  setSection(cut: SectionCut3D | null): void;
   stats(): ViewerStats;
   dispose(): void;
 }
@@ -102,6 +104,9 @@ class ViewerImpl implements Viewer {
   private context: ContextLayer | null = null;
   private ghostLayer = new GhostLayer();
   private roadEdgeLayer = new RoadEdgeLayer();
+  private sectionLayer = new SectionLayer();
+  private sectionCut: SectionCut3D | null = null;
+  private markLabels: LabelLayer;
   private envelopeLayer = new EnvelopeLayer();
   private conceptLayer = new ConceptLayer();
   private plotLayer: PlotLayer;
@@ -240,6 +245,7 @@ class ViewerImpl implements Viewer {
     this.plotLayer = new PlotLayer(this.materials);
     this.scene.add(
       this.roadEdgeLayer.group,
+      this.sectionLayer.group,
       this.ghostLayer.group,
       this.envelopeLayer.group,
       this.conceptLayer.group,
@@ -248,6 +254,7 @@ class ViewerImpl implements Viewer {
     this.conceptLayer.group.visible = false;
 
     this.labels = new LabelLayer(container);
+    this.markLabels = new LabelLayer(container);
     this.setSun(new Date());
     this.setCamera('perspective');
 
@@ -454,6 +461,22 @@ class ViewerImpl implements Viewer {
   }
 
   /** Screen areas covered by UI chrome; labels stay clear of them. */
+  setSection(cut: SectionCut3D | null): void {
+    this.sectionCut = cut;
+    this.rebuildSection();
+    this.invalidate();
+  }
+
+  private rebuildSection(): void {
+    this.sectionLayer.rebuild(this.sectionCut, this.focus);
+    this.markLabels.clear();
+    const an = this.sectionLayer.anchors;
+    if (an) {
+      this.markLabels.add({ text: 'A', position: an.a, variant: 'mark' });
+      this.markLabels.add({ text: 'A′', position: an.b, variant: 'mark' });
+    }
+  }
+
   setSafeInsets(i: SafeInsets): void {
     this.safeInsets = i;
     this.applyViewOffset();
@@ -568,6 +591,7 @@ class ViewerImpl implements Viewer {
 
   private rebuildEnvelope(): void {
     this.roadEdgeLayer.rebuild(this.result, this.focus, this.materials);
+    this.rebuildSection();
     this.envelopeLayer.rebuild(
       this.result,
       this.view.regime,
@@ -655,6 +679,7 @@ class ViewerImpl implements Viewer {
     this.plotLayer.updateScale(camera, this.height);
     this.renderer.render(this.scene, camera);
     this.labels.layout(camera, this.width, this.height, this.safeInsets);
+    this.markLabels.layout(camera, this.width, this.height, this.safeInsets);
 
     const t = performance.now();
     this.renderTimes.push(t);
@@ -866,6 +891,8 @@ class ViewerImpl implements Viewer {
     this.controls.removeEventListener('change', this.onControlsChange);
     this.controls.dispose();
     this.labels.dispose();
+    this.markLabels.dispose();
+    this.sectionLayer.dispose();
     this.context?.dispose();
     this.ghostLayer.dispose();
     this.envelopeLayer.dispose();

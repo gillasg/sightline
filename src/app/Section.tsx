@@ -4,7 +4,7 @@
  * the allowed envelope and the selected concept. Drawing conventions follow
  * the paper palette (SPEC §9.4): ink lines, sage for what fits, brick for limits.
  */
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { shownRegime, useApp } from './store';
 import { buildSection, type SectionBand, type SectionData } from './section';
 
@@ -26,15 +26,77 @@ function mergeBands(bands: SectionBand[]): SectionBand[] {
   return out;
 }
 
-export function Section() {
+/** The live section for the current selection and cut (shared by the panel and the 3D cut line). */
+export function useSection(): { sec: SectionData | null; conceptName: string | null } {
   const result = useApp((s) => s.result);
   const regimeView = useApp((s) => s.regimeView);
   const selected = useApp((s) => s.selectedConcept);
   const mode = useApp((s) => s.mode);
+  const cut = useApp((s) => s.sectionCut);
   const regime = shownRegime({ regimeView, result });
   const concept = mode === 'concepts' ? result?.concepts?.find((c) => c.id === selected && c.status === 'ok') ?? null : null;
-  const sec = useMemo(() => (result ? buildSection(result, concept?.design?.buildings[0]?.regime ?? regime, concept) : null), [result, regime, concept]);
-  return <SectionView sec={sec} conceptName={concept?.name ?? null} />;
+  const sec = useMemo(
+    () => (result ? buildSection(result, concept?.design?.buildings[0]?.regime ?? regime, concept, cut) : null),
+    [result, regime, concept, cut],
+  );
+  return { sec, conceptName: concept?.name ?? null };
+}
+
+export function Section() {
+  const { sec, conceptName } = useSection();
+  const cut = useApp((s) => s.sectionCut);
+  const setCut = useApp((s) => s.setSectionCut);
+  const svgRef = useRef<HTMLDivElement>(null);
+  return (
+    <div>
+      {sec ? (
+        <div className="mb-1 flex items-center gap-2 print:hidden">
+          <span className="smallcaps w-10 text-[9px] text-ink-2">A–A′ cut</span>
+          <input
+            type="range"
+            min={0}
+            max={100}
+            step={1}
+            value={Math.round(cut * 100)}
+            onChange={(e) => setCut(Number(e.target.value) / 100)}
+            aria-label="Section cut position across the frontage"
+            className="sl-range h-11 min-w-0 flex-1 lg:h-6"
+          />
+          <span className="num w-9 text-right text-[10px] text-ink-2">{Math.round(cut * 100)}%</span>
+          <button
+            type="button"
+            onClick={() => svgRef.current && downloadSvg(svgRef.current, `sightline-section-${Math.round(cut * 100)}.svg`)}
+            title="Save the section as SVG"
+            aria-label="Save section SVG"
+            className="sl-focus inline-flex h-11 min-w-11 items-center justify-center rounded-[2px] border border-hairline px-1.5 text-[10px] text-ink-2 hover:bg-card/60 lg:h-6 lg:min-w-0"
+          >
+            SVG ↓
+          </button>
+        </div>
+      ) : null}
+      <div ref={svgRef}>
+        <SectionView sec={sec} conceptName={conceptName} />
+      </div>
+    </div>
+  );
+}
+
+/** Serialise the section drawing with resolved colours so it opens standalone. */
+function downloadSvg(host: HTMLElement, name: string) {
+  const svg = host.querySelector('svg');
+  if (!svg) return;
+  const clone = svg.cloneNode(true) as SVGSVGElement;
+  clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+  const cs = getComputedStyle(document.documentElement);
+  let text = new XMLSerializer().serializeToString(clone);
+  text = text.replace(/var\((--[a-z0-9-]+)\)/gi, (_m, v: string) => cs.getPropertyValue(v).trim() || '#1F1D1A');
+  text = text.replace('<svg ', '<svg font-family="Inter, Helvetica, Arial, sans-serif" style="background:#FBF8F2" ');
+  const url = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export function SectionView({ sec, conceptName }: { sec: SectionData | null; conceptName: string | null }) {
@@ -97,6 +159,11 @@ export function SectionView({ sec, conceptName }: { sec: SectionData | null; con
         {[sec.plotS0, sec.plotS1].map((s, i) => (
           <line key={`p${i}`} x1={X(s)} x2={X(s)} y1={Y(0) - 4} y2={Y(0) + 4} stroke="var(--color-ink)" strokeWidth={1} />
         ))}
+        {/* section marks */}
+        <g fontSize={11} fontWeight={600} fill="var(--color-ink)">
+          <text x={X(s0) + 2} y={Y(0) - 6}>A</text>
+          <text x={X(s1) - 2} y={Y(0) - 6} textAnchor="end">A′</text>
+        </g>
         {/* dimensions */}
         <g fontSize={10.5} fill="var(--color-ink)" className="num">
           <line x1={X(sec.farS)} x2={X(0)} y1={Y(0) + 18} y2={Y(0) + 18} stroke="var(--color-ink)" strokeWidth={0.5} />
@@ -118,7 +185,7 @@ export function SectionView({ sec, conceptName }: { sec: SectionData | null; con
         </g>
       </svg>
       <figcaption className="text-ink-2 text-xs px-1 pt-1">
-        Section from {sec.roadName}, cut through the plot centre. Green: allowed {sec.regime === 'highrise' ? 'high-rise' : 'ordinary'} envelope{conceptName ? `; grey: ${conceptName}` : ''}. Heights in metres.
+        Section from {sec.roadName}, {Math.abs(sec.cut - 0.5) < 0.01 ? 'cut A–A′ through the plot centre' : `cut A–A′ at ${Math.round(sec.cut * 100)}% across the frontage`}. Green: allowed {sec.regime === 'highrise' ? 'high-rise' : 'ordinary'} envelope{conceptName ? `; grey: ${conceptName}` : ''}. Heights in metres.
       </figcaption>
     </figure>
   );

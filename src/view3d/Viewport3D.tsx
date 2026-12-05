@@ -3,6 +3,7 @@
  * only diffed on prop changes — never recreated.
  */
 import { useEffect, useRef, type CSSProperties, type JSX } from 'react';
+import type { SectionCut3D } from './sectionLayer';
 import type { CheckResult, ConceptKind, EngineResult, Regime } from '../contracts/engine';
 import type { Ring, Vec2 } from '../contracts/geometry';
 import type { RuleId } from '../contracts/rules';
@@ -24,6 +25,7 @@ export interface Viewport3DProps {
   sun: Date;
   camera?: 'perspective' | 'axonometric';
   areaUnit?: 'm2' | 'sqwah' | 'sqft';
+  section?: SectionCut3D | null;
   onPlotChange(ring: Ring, o: { commit: boolean }): void;
   onRefuse(msg: string): void;
   onPinClick?(ruleId: RuleId): void;
@@ -131,6 +133,11 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
   useEffect(() => {
     viewerRef.current?.setCamera(camera);
   }, [camera]);
+
+  const section = props.section ?? null;
+  useEffect(() => {
+    viewerRef.current?.setSection(section);
+  }, [section]);
 
   const areaUnit = props.areaUnit ?? 'm2';
   useEffect(() => {

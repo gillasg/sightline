@@ -13,10 +13,8 @@ import type { PresetPlot } from '../contracts/site';
 import { ringCentroid } from './geom';
 
 const SOI22: [number, number][] = [
-  [1288.0, -2790.0],
-  [1291.1, -2787.2],
-  [1293.8, -2738.3],
-  [1290.9, -2735.1],
+  [1290.9, -2790.2],
+  [1294.0, -2735.3],
   [1244.0, -2732.6],
   [1241.0, -2787.5],
 ];

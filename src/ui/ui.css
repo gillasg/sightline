@@ -76,3 +76,43 @@ input[type="date"]::-webkit-calendar-picker-indicator {
     transition: none;
   }
 }
+
+/* ---- A4 feasibility sheet (PrintSheet.tsx) -------------------------------- */
+@page {
+  size: A4 portrait;
+  margin: 10mm 11mm;
+}
+@media print {
+  html,
+  body {
+    background: #fff !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+  .print-sheet {
+    color: #1f1d1a;
+    font-size: 7.5pt;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+    /* monochrome ink: the drawing keeps hatch and dashes, drops colour */
+    --color-pass: #4a4741;
+    --color-pass-tint: #e4e2dd;
+    --color-fail: #1f1d1a;
+    --color-flag: #4a4741;
+    --color-card: #ffffff;
+    --color-ink-2: #4a4741;
+    --color-hairline: #c9c4ba;
+  }
+  .print-sheet figcaption {
+    font-size: 6.5pt;
+  }
+  .print-sheet svg {
+    max-height: 76mm;
+    width: 100%;
+  }
+  .print-sheet .text-pass,
+  .print-sheet .text-fail,
+  .print-sheet .text-flag {
+    color: #1f1d1a !important;
+  }
+}

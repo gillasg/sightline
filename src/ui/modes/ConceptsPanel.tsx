@@ -2,6 +2,7 @@ import type { AreaSchedule, CheckResult, Concept, Mismatch } from '../../contrac
 import { useApp } from '../../app/store';
 import { Section } from '../../app/Section';
 import { Y10 } from '../../law/zones';
+import { RULE_BY_ID } from '../../law/rules';
 import { buildChecklist } from '../registry';
 import { cn } from '../cn';
 import {
@@ -14,6 +15,7 @@ import {
   formatLengthPair,
   formatNumber,
   formatPercent,
+  formatRaiNganWah,
   formatUnits,
   formatVolume,
   gfaSplit,
@@ -32,7 +34,7 @@ const SPLIT_COLOR: Record<string, string> = {
   office: '#B9B3A8',
   retail: '#CDBFA8',
   lobby: '#D9D2C5',
-  parking: '#8F887C',
+  parking: '#B2B6B5',
   plant: '#BDB6AA',
 };
 
@@ -246,51 +248,136 @@ function AreaScheduleView({ schedule, plotAreaM2 }: { schedule: AreaSchedule; pl
   );
 }
 
-function CompareTable({ concepts }: { concepts: Concept[] }) {
+/** The passing check closest to its limit: what actually stops the concept growing. */
+export function tightestCheck(check: CheckResult | null, concept?: Concept): string {
+  if (!check) return '—';
+  let best: { u: number; id: CheckResult['rows'][number]['ruleId'] | 'ordinary' } | null = null;
+  // an ordinary-regime design is held under 23 m and under 10,000 m² (MR 33 ข้อ 1)
+  const sch = concept?.schedule;
+  if (sch && concept?.design?.buildings[0]?.regime === 'ordinary') {
+    best = { u: Math.max(sch.heightM / 23, sch.gfaTotal / 10000), id: 'ordinary' };
+  }
+  for (const r of check.rows) {
+    if (r.status !== 'pass' || r.measured === null || r.limit === null || r.limit <= 0 || r.measured <= 0) continue;
+    // completeness checks (whole plot in zone, full fire-road ring) and counts are met-or-not, not margins
+    if ((r.unit === '%' && r.limit === 100) || r.unit === 'count') continue;
+    // floor-to-floor and plate width are design settings, not what caps the scheme
+    if (r.ruleId === 'floor-height' || r.ruleId === 'plate-width') continue;
+    const u = r.op === '<=' || r.op === '<' ? r.measured / r.limit : r.op === '>=' || r.op === '>' ? r.limit / r.measured : 0;
+    if (u > 0 && (!best || u > best.u)) best = { u, id: r.ruleId };
+  }
+  if (!best) return '—';
+  const title = best.id === 'ordinary' ? 'Under 23 m & 10,000 m²' : RULE_BY_ID[best.id]?.title ?? best.id;
+  return `${title} · ${formatPercent(Math.min(best.u, 1) * 100, 0)}`;
+}
+
+export function CompareTable({ concepts, printable = false }: { concepts: Concept[]; printable?: boolean }) {
   const result = useApp((s) => s.result)!;
   const checks = useApp((s) => s.checks);
   const unit = useApp((s) => s.settings.areaUnit);
-  const row = (label: string, render: (c: Concept, check: CheckResult | null) => string) => (
+  const efficiencyPct = useApp((s) => s.settings.efficiencyPct);
+  const buildingType = useApp((s) => s.buildingType);
+  const setSettings = useApp((s) => s.setSettings);
+  const selectedId = useApp((s) => s.selectedConcept);
+  const selectConcept = useApp((s) => s.selectConcept);
+  const ok = (c: Concept) => c.status === 'ok' && c.schedule;
+  const row = (label: string, render: (c: Concept, check: CheckResult | null) => React.ReactNode, opts: { flag?: boolean; strong?: boolean } = {}) => (
     <tr className="border-t border-hairline">
-      <th scope="row" className="py-1 pr-1 text-left text-[9px] font-normal text-ink-2">{label}</th>
+      <th scope="row" className={cn('py-1 pr-1 text-left align-top text-[9px] font-normal leading-tight', opts.flag ? 'text-flag' : 'text-ink-2')}>{label}</th>
       {concepts.map((concept) => (
-        <td key={concept.id} className="num py-1 pl-1 text-right text-[9px] text-ink">
-          {concept.status === 'ok' && concept.schedule ? render(concept, checkFor(checks, concept.id)) : '—'}
+        <td
+          key={concept.id}
+          className={cn(
+            'num py-1 pl-1 text-right align-top text-[9px] leading-tight text-ink',
+            opts.strong && 'font-medium',
+            concept.id === selectedId && !printable && 'bg-card/40',
+          )}
+        >
+          {ok(concept) ? render(concept, checkFor(checks, concept.id)) : '—'}
         </td>
       ))}
     </tr>
   );
+  const parkingFloors = (c: Concept) => {
+    // storeys, not prisms: a podium prism carries several floors; count each level once
+    const levels = new Map<string, number>();
+    for (const b of c.design?.buildings ?? []) for (const p of b.prisms) if (p.use === 'parking') levels.set(p.z0.toFixed(1), Math.max(levels.get(p.z0.toFixed(1)) ?? 0, p.floors));
+    let n = 0;
+    for (const f of levels.values()) n += f;
+    return n;
+  };
 
   return (
     <section>
-      <SectionTitle hint={`${concepts.filter((c) => c.status === 'ok').length}/${concepts.length} fitted`}>Compare</SectionTitle>
+      <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
+        <span className="num text-[10px] text-ink">
+          Plot {formatArea(result.plotAreaM2, 'm2')} · {formatRaiNganWah(result.plotAreaM2)}
+        </span>
+        {printable ? (
+          <span className="text-[9px] text-ink-2">Net saleable at {efficiencyPct}% efficiency (assumed)</span>
+        ) : (
+          <label className="flex items-center gap-1 text-[9px] text-flag" title="Net saleable / lettable share of use floor area: an assumption, edit to match your scheme">
+            <span>Efficiency</span>
+            <input
+              type="number"
+              min={40}
+              max={95}
+              step={1}
+              value={efficiencyPct}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                if (Number.isFinite(v) && v >= 40 && v <= 95) setSettings({ efficiencyPct: v });
+              }}
+              aria-label={`Net saleable efficiency for ${buildingType}, percent`}
+              className="num sl-focus h-6 w-10 rounded-[2px] border border-flag/60 bg-panel px-1 text-right text-[10px] text-ink"
+            />
+            <span>% · assumed</span>
+          </label>
+        )}
+      </div>
       <table className="w-full table-fixed border-collapse">
         <colgroup>
-          <col style={{ width: '31%' }} />
-          {concepts.map((concept) => <col key={concept.id} style={{ width: `${69 / Math.max(concepts.length, 1)}%` }} />)}
+          <col style={{ width: '27%' }} />
+          {concepts.map((concept) => <col key={concept.id} style={{ width: `${73 / Math.max(concepts.length, 1)}%` }} />)}
         </colgroup>
         <thead>
           <tr>
-            <th scope="col" className="pb-1 text-left text-[8px] font-normal text-ink-2">metric</th>
+            <th scope="col" className="pb-1 text-left text-[8px] font-normal text-ink-2" />
             {concepts.map((concept) => (
-              <th key={concept.id} scope="col" title={concept.name} className="truncate pb-1 pl-1 text-right text-[8px] font-normal text-ink">
-                {shortConceptName(concept.name)}
+              <th key={concept.id} scope="col" title={concept.name} className="pb-1 pl-1 text-right align-bottom text-[9px] font-medium leading-tight text-ink">
+                {printable || !ok(concept) ? (
+                  shortConceptName(concept.name)
+                ) : (
+                  <button type="button" onClick={() => selectConcept(concept.id)} className={cn('sl-focus text-right underline-offset-2 hover:underline', concept.id === selectedId && 'underline')}>
+                    {shortConceptName(concept.name)}
+                  </button>
+                )}
               </th>
             ))}
           </tr>
         </thead>
         <tbody>
-          {row('GFA', (c) => formatArea(c.schedule!.gfaTotal, unit))}
-          {row('FAR', (c) => formatFar(c.schedule!.far))}
-          {row('Height', (c) => formatLength(c.schedule!.heightM))}
-          {row('Floors', (c) => formatNumber(c.schedule!.floors))}
-          {row('Open space', (c) => formatArea(c.schedule!.openSpaceM2, unit))}
-          {row('Parking', (c) => `${formatNumber(c.schedule!.parkingProvided)}/${formatNumber(c.schedule!.parkingRequired)}`)}
-          {row('Pass', (_c, check) => (check ? `${check.pass}/${check.total}` : '—'))}
+          {row('Max legal GFA', (c) => formatArea(result.envelopes[c.design?.buildings[0]?.regime ?? result.winner].maxGfaLegal, unit))}
+          {row('Concept GFA', (c) => formatArea(c.schedule!.gfaTotal, unit), { strong: true })}
+          {row('FAR used', (c) => `${formatFar(c.schedule!.far)} / ${formatFar(result.farCap.total / Math.max(result.plotAreaM2, 1))}`)}
+          {row(`Net saleable · ${efficiencyPct}%`, (c) => formatArea(c.schedule!.netM2, unit), { flag: true, strong: true })}
+          {row('Net / GFA', (c) => formatPercent((c.schedule!.netM2 / Math.max(c.schedule!.gfaTotal, 1)) * 100, 0))}
+          {row('Parking stalls', (c) => `${formatNumber(c.schedule!.parkingProvided)} / ${formatNumber(c.schedule!.parkingRequired)} req.`)}
+          {row('Parking floors', (c) => { const n = parkingFloors(c); return n ? `${n} fl` : 'surface'; })}
+          {row('Parking area', (c) => (
+            <>
+              {formatArea(c.schedule!.parkingAreaM2, unit)}
+              <span className="block text-[8px] text-ink-2">{formatPercent((c.schedule!.parkingAreaM2 / Math.max(c.schedule!.gfaTotal, 1)) * 100, 0)} of GFA</span>
+            </>
+          ))}
+          {row('Units / keys', (c) => formatUnits(c.schedule!.units, c.schedule!.unitsLabel))}
+          {row('Height · storeys', (c) => `${formatLength(c.schedule!.heightM)} · ${formatNumber(c.schedule!.floors)}`)}
+          {row('Tightest check', (c, check) => <span className="font-sans text-[8px] leading-tight text-ink-2">{tightestCheck(check, c)}</span>)}
+          {row('Checker', (_c, check) => (check ? <span className={check.pass === check.total ? 'text-pass' : 'text-fail'}>{check.pass}/{check.total} {check.pass === check.total ? 'PASS' : 'FAIL'}</span> : '—'), { strong: true })}
         </tbody>
       </table>
       <p className="mt-1 text-[9px] leading-snug text-ink-2">
-        FAR cap {formatArea(result.farCap.total, unit)} · checks are independent.
+        Parking area counts in GFA. Tightest check = the passing rule closest to its limit, as measured by the independent checker. Ochre = assumed input.
       </p>
     </section>
   );
@@ -300,6 +387,8 @@ export function ConceptsPanel() {
   const result = useApp((s) => s.result)!;
   const selectedId = useApp((s) => s.selectedConcept);
   const checks = useApp((s) => s.checks);
+  const conceptView = useApp((s) => s.conceptView);
+  const setConceptView = useApp((s) => s.setConceptView);
   const concepts = result.concepts;
 
   if (!concepts) {
@@ -312,14 +401,37 @@ export function ConceptsPanel() {
   return (
     <div className="space-y-5">
       <section>
-        <SectionTitle hint={`${concepts.filter((c) => c.status === 'ok').length}/${concepts.length} fitted`}>
-          Concepts · select to inspect
-        </SectionTitle>
-        <div className="space-y-1.5">
-          {concepts.map((concept) => (
-            <ConceptCard key={concept.id} concept={concept} selected={concept.id === selectedId} />
-          ))}
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <span className="smallcaps text-[9px] text-ink-2">
+            Concepts · {concepts.filter((c) => c.status === 'ok').length}/{concepts.length} fitted
+          </span>
+          <div role="group" aria-label="Concept layout" className="flex">
+            {(['cards', 'compare'] as const).map((v, i) => (
+              <button
+                key={v}
+                type="button"
+                aria-pressed={conceptView === v}
+                onClick={() => setConceptView(v)}
+                className={cn(
+                  'sl-focus h-11 border border-hairline px-2.5 text-[10px] lg:h-6',
+                  i > 0 && '-ml-px',
+                  conceptView === v ? 'border-ink bg-ink text-panel' : 'bg-panel text-ink hover:bg-card/60',
+                )}
+              >
+                {v === 'cards' ? 'Cards' : 'Compare'}
+              </button>
+            ))}
+          </div>
         </div>
+        {conceptView === 'compare' ? (
+          <CompareTable concepts={concepts} />
+        ) : (
+          <div className="space-y-1.5">
+            {concepts.map((concept) => (
+              <ConceptCard key={concept.id} concept={concept} selected={concept.id === selectedId} />
+            ))}
+          </div>
+        )}
       </section>
 
       <section>
@@ -341,7 +453,6 @@ export function ConceptsPanel() {
         <EmptyHint>Select a fitted concept to see its independent checklist, FAR split and area schedule.</EmptyHint>
       )}
 
-      <CompareTable concepts={concepts} />
     </div>
   );
 }

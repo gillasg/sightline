@@ -49,6 +49,10 @@ export interface AppState {
   focusRule: RuleId | null;
   referenceOpen: boolean;
   sun: SunState;
+  /** Section cut position across the frontage, 0..1. */
+  sectionCut: number;
+  /** Concepts panel layout. */
+  conceptView: 'cards' | 'compare';
 
   rev: number;
   site: SiteContext;
@@ -81,6 +85,8 @@ export interface AppState {
   setFocusRule(r: RuleId | null): void;
   setReferenceOpen(o: boolean): void;
   setSun(s: Partial<SunState>): void;
+  setSectionCut(c: number): void;
+  setConceptView(v: 'cards' | 'compare'): void;
   setFlash(msg: string | null): void;
   setRoads(roads: Road[]): void;
   /** Baked site pack (zones, roads, special areas, stations); null until loaded. */
@@ -165,6 +171,8 @@ export const useApp = create<AppState>((set, get) => {
     focusRule: null,
     referenceOpen: false,
     sun: bangkokToday(),
+    sectionCut: 0.5,
+    conceptView: 'cards',
     rev: 1,
     site: initial.input.site,
     roads: initial.input.site.roads,
@@ -244,6 +252,12 @@ export const useApp = create<AppState>((set, get) => {
     },
     setReferenceOpen(o) {
       set({ referenceOpen: o });
+    },
+    setSectionCut(c) {
+      set({ sectionCut: Math.min(1, Math.max(0, c)) });
+    },
+    setConceptView(v) {
+      set({ conceptView: v });
     },
     setSun(s) {
       set({ sun: { ...get().sun, ...s } });

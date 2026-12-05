@@ -22,7 +22,9 @@ export const COLORS = {
   roadAbut: 0xbfb39d, // the plot's own road ROW
   envelope: 0xb7c6a9, // sage tint: the allowed volume
   concept: 0xfdfbf6,
-  parking: 0xe2dccf,
+  parking: 0xb2b6b5, // cool flat stone grey: parking floors read as drag
+  lobby: 0xddd5c6, // warm stone: ground-floor lobby
+  basswood: 0xf1e9db, // warm cream: saleable floors
 } as const;
 
 function hatchMaterial(base: number, line: number, spacing: number, opacity: number): THREE.ShaderMaterial {
@@ -106,6 +108,7 @@ export class ViewMaterials {
   readonly handleEdge: THREE.MeshBasicMaterial;
   readonly concept: THREE.MeshStandardMaterial;
   readonly conceptParking: THREE.MeshStandardMaterial;
+  readonly conceptLobby: THREE.MeshStandardMaterial;
   readonly roofDeck: THREE.MeshBasicMaterial;
   /** Plot-side ROW boundary (site-plan ink line). */
   readonly rowEdge: THREE.LineBasicMaterial;
@@ -180,7 +183,7 @@ export class ViewMaterials {
     });
     this.handleEdge = new THREE.MeshBasicMaterial({ color: COLORS.ink, depthTest: false });
     this.concept = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
+      color: COLORS.basswood,
       roughness: 0.9,
       metalness: 0,
     });
@@ -189,6 +192,7 @@ export class ViewMaterials {
       roughness: 1,
       metalness: 0,
     });
+    this.conceptLobby = new THREE.MeshStandardMaterial({ color: COLORS.lobby, roughness: 1, metalness: 0 });
     this.roofDeck = new THREE.MeshBasicMaterial({ color: COLORS.passTint, side: THREE.DoubleSide });
     this.roadAbut = new THREE.MeshStandardMaterial({ color: COLORS.roadAbut, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     this.rowEdge = new THREE.LineBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.85 });

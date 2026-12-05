@@ -29,6 +29,15 @@ export interface SectionData {
   /** Selected concept's masses along the cut. */
   masses: SectionBand[];
   regime: Regime;
+  /** Cut position along the frontage, 0..1 (0.5 = through the plot centre). */
+  cut: number;
+  /** Unit vector along the frontage (the direction the cut slides). */
+  along: Vec2;
+}
+
+/** WORLD point at section coordinate s on the cut line. */
+export function sectionPoint(sec: SectionData, s: number): Vec2 {
+  return [sec.origin[0] + sec.dir[0] * s, sec.origin[1] + sec.dir[1] * s];
 }
 
 const sub = (a: Vec2, b: Vec2): Vec2 => [a[0] - b[0], a[1] - b[1]];
@@ -96,18 +105,27 @@ function nearestOnPolyline(p: Vec2, l: Vec2[]): { q: Vec2; t: Vec2 } {
   return best;
 }
 
-export function buildSection(result: EngineResult, regime: Regime, concept: Concept | null): SectionData | null {
+export function buildSection(result: EngineResult, regime: Regime, concept: Concept | null, cut = 0.5): SectionData | null {
   const e = result.roadEdges[0];
   if (!e || result.status === 'invalid') return null;
-  const c = centroid(result.plot);
-  const near = nearestOnPolyline(c, e.nearRow);
-  let dir: Vec2 = [-near.t[1], near.t[0]];
-  if (dot(sub(c, near.q), dir) < 0) dir = [-dir[0], -dir[1]];
-  const origin = near.q;
+  const c0 = centroid(result.plot);
+  const near0 = nearestOnPolyline(c0, e.nearRow);
+  const along: Vec2 = near0.t;
+  let dir: Vec2 = [-along[1], along[0]];
+  if (dot(sub(c0, near0.q), dir) < 0) dir = [-dir[0], -dir[1]];
+  // slide the cut along the frontage across the plot's extent (2 %–98 %)
+  const ts = result.plot.map((p) => dot(sub(p, c0), along));
+  const tMin = Math.min(...ts);
+  const tMax = Math.max(...ts);
+  const k = Math.min(0.98, Math.max(0.02, cut));
+  const c: Vec2 = [c0[0] + along[0] * (tMin + (tMax - tMin) * k), c0[1] + along[1] * (tMin + (tMax - tMin) * k)];
+  // origin: where the cut line meets the near ROW line (through near0.q, parallel to the frontage)
+  const off = dot(sub(c, near0.q), dir);
+  const origin: Vec2 = [c[0] - dir[0] * off, c[1] - dir[1] * off];
   // project helper lines onto the axis
-  const along = (l: Vec2[]) => dot(sub(nearestOnPolyline(c, l).q, origin), dir);
-  const centreS = along(e.road.centreline);
-  const farS = along(e.farRow);
+  const alongS = (l: Vec2[]) => dot(sub(nearestOnPolyline(origin, l).q, origin), dir);
+  const centreS = alongS(e.road.centreline);
+  const farS = alongS(e.farRow);
   const plotIv = lineIntervals([{ outer: result.plot, holes: [] }], origin, dir);
   const plotS0 = Math.max(0, plotIv.length ? plotIv[0][0] : 0);
   const plotS1 = plotIv.length ? plotIv[plotIv.length - 1][1] : 30;
@@ -125,6 +143,6 @@ export function buildSection(result: EngineResult, regime: Regime, concept: Conc
     origin, dir, roadName: e.road.name, rowWidth: e.widthUsed, centreS, farS,
     setbackS: datum === 'centreline' ? centreS + e.setbackM : e.setbackM,
     setbackM: e.setbackM, setbackDatum: datum, plotS0, plotS1, envelope,
-    heightCapM: env.heightCapM, masses, regime,
+    heightCapM: env.heightCapM, masses, regime, cut: k, along,
   };
 }

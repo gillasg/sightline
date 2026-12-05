@@ -4,6 +4,7 @@ import { BUILDING_TYPE_LABEL } from '../../contracts/defaults';
 import { useApp, type PresetId } from '../../app/store';
 import { RULES } from '../registry';
 import { PRESETS, presetShows } from '../site';
+import { printSheet } from '../PrintSheet';
 import { cn } from '../cn';
 import { Field, Segmented } from './Primitives';
 
@@ -57,6 +58,24 @@ function PresetPicker({ touch, className }: { touch?: boolean; className?: strin
       ))}
       <option value="custom">Draw my own…</option>
     </select>
+  );
+}
+
+function PrintButton({ touch, full }: { touch?: boolean; full?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={printSheet}
+      title="Print a one-page A4 feasibility sheet (choose “Save as PDF” in the dialog)"
+      className={cn(
+        'sl-focus inline-flex items-center justify-center gap-1.5 rounded-[2px] border border-hairline bg-panel px-2.5 text-[11px] text-ink transition-colors hover:bg-card/60',
+        touch ? 'min-h-[44px] text-[12px]' : 'h-[28px]',
+        full && 'w-full',
+      )}
+    >
+      <span className={full || touch ? '' : 'hidden min-[1360px]:inline'}>Print sheet</span>
+      <span className={full || touch ? 'hidden' : 'min-[1360px]:hidden'}>Print</span>
+    </button>
   );
 }
 
@@ -168,7 +187,8 @@ export function TopBar() {
           />
         </Field>
         <ViewControls />
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-1.5">
+          <PrintButton />
           <ReferenceButton />
         </div>
       </div>
@@ -221,6 +241,7 @@ export function TopBar() {
             </div>
             {shows ? <p className="text-[10px] leading-snug text-ink-2">{shows}</p> : null}
             <ReferenceButton touch full />
+            <PrintButton touch full />
           </div>
         </div>
       ) : null}

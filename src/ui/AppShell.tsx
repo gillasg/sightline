@@ -7,6 +7,7 @@ import { SunBar } from './components/SunBar';
 import { BottomSheet } from './components/BottomSheet';
 import { ReferenceDrawer } from './components/ReferenceDrawer';
 import { PanelContent } from './modes/PanelContent';
+import { PrintSheet } from './PrintSheet';
 
 /** MapLibre is deliberately a lazy chunk; its CSS lives inside that chunk too. */
 const MapView = lazy(() => import('./map/MapView'));
@@ -28,7 +29,9 @@ export function AppShell(props: { viewport?: ReactNode }) {
   const view = useApp((s) => s.view);
 
   return (
-    <div className="sightline-app relative h-dvh w-full overflow-hidden bg-paper text-ink">
+    <>
+    <PrintSheet />
+    <div className="sightline-app relative h-dvh w-full overflow-hidden bg-paper text-ink print:hidden">
       {/* The 3D worker owns this slot; nothing here paints over it. */}
       <div data-slot="viewport" className="absolute inset-0 z-0">
         {viewport}
@@ -63,5 +66,6 @@ export function AppShell(props: { viewport?: ReactNode }) {
       <BottomSheet />
       <ReferenceDrawer />
     </div>
+    </>
   );
 }

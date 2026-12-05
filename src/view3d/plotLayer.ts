@@ -117,6 +117,10 @@ export class PlotLayer {
     }
     const mids = edgeMidpoints(this.ring);
     for (let i = 0; i < n; i++) {
+      // a mid handle on a short edge crowds the two corner handles: skip it
+      const a = this.ring[i];
+      const b = this.ring[(i + 1) % n];
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) < 8) continue;
       this.handles.push(this.makeHandle('mid', i, i, mids[i], MIDPOINT_VISUAL_RADIUS_PX));
     }
   }

@@ -5,11 +5,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Ring, Vec2 } from '../contracts/geometry';
 import type { RuleId } from '../contracts/rules';
+import type { ConceptKind } from '../contracts/engine';
 import type { ContextBuilding } from '../contracts/site';
 import { AppShell } from '../ui';
 import { Viewport3D } from '../view3d';
 import { loadSiteData, loadTiles } from '../data/loader';
 import { shownRegime, useApp } from './store';
+import { useSection } from './Section';
+import { sectionPoint } from './section';
+import type { SectionCut3D } from '../view3d/sectionLayer';
 
 function centroidOf(r: Ring): Vec2 {
   let x = 0;
@@ -22,6 +26,15 @@ function centroidOf(r: Ring): Vec2 {
 }
 
 /** Bangkok local date + minutes after midnight → Date (UTC+7, no DST). */
+/** `15`, `15.5` or `15:30` → minutes after midnight. */
+function parseHour(v: string | null): number | null {
+  if (!v) return null;
+  const m = /^(\d{1,2})(?::(\d{2}))?$/.exec(v);
+  if (m) return +m[1] * 60 + (m[2] ? +m[2] : 0);
+  const h = Number(v);
+  return Number.isFinite(h) ? Math.round(h * 60) : null;
+}
+
 function sunDate(date: string, minutes: number): Date {
   const [y, m, d] = date.split('-').map(Number);
   return new Date(Date.UTC(y, m - 1, d, 0, 0) + (minutes - 7 * 60) * 60_000);
@@ -87,15 +100,49 @@ export function App() {
     if (preset === 'soi22' || preset === 'narrow-soi' || preset === 'corner-l' || preset === 'soi26') st.setPreset(preset);
     if (mode === 'allowed' || mode === 'concepts') st.setMode(mode);
     if (cam === 'perspective' || cam === 'axonometric') st.setCamera(cam);
-    const tm = /^(\d{1,2}):(\d{2})$/.exec(q.get('time') ?? '');
-    if (tm) st.setSun({ minutes: Math.min(19 * 60, Math.max(6 * 60, +tm[1] * 60 + +tm[2])) });
+    const mins = parseHour(q.get('hour') ?? q.get('time'));
+    if (mins !== null) st.setSun({ minutes: Math.min(19 * 60, Math.max(6 * 60, mins)) });
     const focus = q.get('focus');
     if (focus) st.setFocusRule(focus as RuleId);
+    const cut = Number(q.get('cut'));
+    if (q.get('cut') !== null && Number.isFinite(cut)) st.setSectionCut(cut > 1 ? cut / 100 : cut);
+    if (q.get('view') === 'compare') st.setConceptView('compare');
+    // a concept named in the link is applied once a result offers it fitted
+    const want = q.get('concept') as ConceptKind | null;
+    const pick = () => {
+      const r = useApp.getState().result;
+      if (!want || !r?.concepts?.some((c) => c.id === want && c.status === 'ok')) return false;
+      useApp.getState().selectConcept(want);
+      return true;
+    };
+    const unsubPick = want && !pick() ? useApp.subscribe(() => pick() && unsubPick?.()) : null;
     // first real solve (the store starts from the preset fixture frame)
     if (!preset && !type) st.solve();
+    // keep the address bar a live deep link to the current study
+    let urlTimer = 0;
+    const unsubUrl = useApp.subscribe((a) => {
+      window.clearTimeout(urlTimer);
+      urlTimer = window.setTimeout(() => {
+        const p = new URLSearchParams();
+        if (a.presetId !== 'custom') p.set('preset', a.presetId);
+        p.set('type', a.buildingType);
+        p.set('mode', a.mode);
+        if (a.mode === 'concepts' && a.selectedConcept) p.set('concept', a.selectedConcept);
+        if (a.mode === 'concepts' && a.conceptView === 'compare') p.set('view', 'compare');
+        if (Math.abs(a.sectionCut - 0.5) > 0.004) p.set('cut', String(Math.round(a.sectionCut * 100)));
+        p.set('hour', `${Math.floor(a.sun.minutes / 60)}:${String(a.sun.minutes % 60).padStart(2, '0')}`);
+        if (a.camera !== 'perspective') p.set('camera', a.camera);
+        if (a.focusRule) p.set('focus', a.focusRule);
+        const next = `${window.location.pathname}?${p.toString()}`;
+        if (next !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(null, '', next);
+      }, 250);
+    });
     return () => {
       live = false;
       window.clearTimeout(t);
+      window.clearTimeout(urlTimer);
+      unsubUrl();
+      unsubPick?.();
     };
   }, [dataBase]);
 
@@ -105,6 +152,21 @@ export function App() {
   }, [roads, tileCentre]);
   const roadEdgeIndices = useMemo(() => site.edges.filter((e) => e.kind === 'road').map((e) => e.edgeIndex), [site.edges]);
   const sunAt = useMemo(() => sunDate(sun.date, sun.minutes), [sun.date, sun.minutes]);
+  const { sec } = useSection();
+  const section3d = useMemo<SectionCut3D | null>(() => {
+    if (!sec) return null;
+    const massTop = Math.max(0, ...sec.masses.map((b) => b.z1));
+    const top = massTop > 0 ? massTop + 6 : Math.max(sec.heightCapM < 200 ? sec.heightCapM : 0, ...sec.envelope.map((b) => b.z1));
+    return {
+      a: sectionPoint(sec, Math.min(sec.farS, 0) - 3),
+      b: sectionPoint(sec, sec.plotS1 + 3),
+      view: [-sec.dir[1], sec.dir[0]],
+      plotA: sectionPoint(sec, sec.plotS0),
+      plotB: sectionPoint(sec, sec.plotS1),
+      topZ: top,
+      rayFrom: sectionPoint(sec, sec.farS),
+    };
+  }, [sec]);
   const onPlotChange = useCallback((ring: Ring, o: { commit: boolean }) => setPlot(ring, o), [setPlot]);
   const onRefuse = useCallback((msg: string) => setFlash(msg), [setFlash]);
   const onRule = useCallback((r: RuleId) => setFocusRule(r), [setFocusRule]);
@@ -127,6 +189,7 @@ export function App() {
           sun={sunAt}
           camera={camera}
           areaUnit={areaUnit}
+          section={section3d}
           onPlotChange={onPlotChange}
           onRefuse={onRefuse}
           onPinClick={onRule}

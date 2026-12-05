@@ -166,6 +166,23 @@ export function formatRai(m2: number): string {
   return `${formatNumber(m2 / RAI_M2, 2)} rai`;
 }
 
+/**
+ * Thai land units: 1 rai = 4 ngan = 400 sq wah = 1,600 m²; 1 ngan = 400 m²;
+ * 1 sq wah = 4 m². Sq wah rounded to the nearest whole, e.g. "1 rai 2 ngan 85 sq wah".
+ */
+export function formatRaiNganWah(m2: number): string {
+  let wah = Math.round(m2 / SQ_WAH_M2);
+  const rai = Math.floor(wah / 400);
+  wah -= rai * 400;
+  const ngan = Math.floor(wah / 100);
+  wah -= ngan * 100;
+  const parts: string[] = [];
+  if (rai) parts.push(`${formatNumber(rai)} rai`);
+  if (ngan) parts.push(`${ngan} ngan`);
+  if (wah || parts.length === 0) parts.push(`${wah} sq wah`);
+  return parts.join(' ');
+}
+
 export interface SplitSegment {
   use: Use;
   label: string;

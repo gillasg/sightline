@@ -7,7 +7,7 @@ import * as THREE from 'three';
 export interface SafeInsets { top: number; right: number; bottom: number; left: number }
 const NO_INSETS: SafeInsets = { top: 0, right: 0, bottom: 0, left: 0 };
 
-export type LabelVariant = 'pin' | 'cutaway';
+export type LabelVariant = 'pin' | 'cutaway' | 'mark';
 
 export interface LabelOptions {
   text: string;
@@ -33,7 +33,17 @@ function styleFor(el: HTMLDivElement, variant: LabelVariant, clickable: boolean)
   s.userSelect = 'none';
   s.pointerEvents = clickable ? 'auto' : 'none';
   if (clickable) s.cursor = 'pointer';
-  if (variant === 'pin') {
+  if (variant === 'mark') {
+    s.color = '#1F1D1A';
+    s.background = 'rgba(251,248,242,0.9)';
+    s.border = '1px solid #1F1D1A';
+    s.borderRadius = '50%';
+    s.padding = '0';
+    s.width = '18px';
+    s.height = '18px';
+    s.textAlign = 'center';
+    s.font = '600 10px/16px Inter, ui-sans-serif, system-ui, sans-serif';
+  } else if (variant === 'pin') {
     s.color = '#A84B3C';
     s.background = 'rgba(251,248,242,0.94)';
     s.border = '1px solid #A84B3C';

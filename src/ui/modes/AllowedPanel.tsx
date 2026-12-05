@@ -13,7 +13,7 @@ import {
   formatFar,
   formatLength,
   formatNumber,
-  formatRai,
+  formatRaiNganWah,
   formatRatioDelta,
   formatVolume,
 } from '../format';
@@ -455,7 +455,7 @@ export function AllowedPanel() {
             <div className="num text-[20px] font-medium leading-none tracking-tight text-ink">
               {formatArea(result.plotAreaM2, unit)}
             </div>
-            <div className="num mt-1 text-[9px] text-ink-2">{formatRai(result.plotAreaM2)} · clean plot in use</div>
+            <div className="num mt-1 text-[9px] text-ink-2">{formatRaiNganWah(result.plotAreaM2)} · clean plot in use</div>
           </div>
           <div className="flex flex-wrap justify-end gap-1">
             <Chip tone="solid">{zoneLabel}</Chip>

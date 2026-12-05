@@ -10,6 +10,7 @@ import {
   formatClock,
   formatNumber,
   formatRai,
+  formatRaiNganWah,
   gfaSplit,
   scheduleLines,
 } from './format';
@@ -111,5 +112,16 @@ describe('schedule presentation', () => {
     const parking = lines.find((line) => line.label === 'Parking');
     expect(parking?.value).toBe('92 / 83 spaces');
     expect(lines.some((line) => line.value.includes('m²'))).toBe(false);
+  });
+});
+
+describe('formatRaiNganWah', () => {
+  it('splits m² into rai, ngan and sq wah', () => {
+    expect(formatRaiNganWah(2740)).toBe('1 rai 2 ngan 85 sq wah'); // 685 sq wah
+    expect(formatRaiNganWah(1600)).toBe('1 rai');
+    expect(formatRaiNganWah(400)).toBe('1 ngan');
+    expect(formatRaiNganWah(1289)).toBe('3 ngan 22 sq wah');
+    expect(formatRaiNganWah(0)).toBe('0 sq wah');
+    expect(formatRaiNganWah(1598)).toBe('1 rai'); // 399.5 → 400 sq wah rounds up a rai
   });
 });
