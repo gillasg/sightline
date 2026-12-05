@@ -363,21 +363,24 @@ export function towerRecipe(env: RecipeEnv): Concept {
   if (!env.access.allowed) return concept(env, 'tower', name, null, env.access.reason);
   const { ctx, s } = env;
   const ground = env.hr.raw.length ? clean(intersect(env.hr.raw[0], ctx.frame.paths(env.hr.envelope.footprint))) : newPaths();
+  // podium can't cover more than the open-space rules leave (Ord. 33 / Plan OSR)
+  const groundCapped = areaM2(ground) > env.hr.footprintCapM2 ? shrinkTo(ground, env.hr.footprintCapM2 - 1, s.minPlateWidthM) : ground;
   if (areaM2(ground) < 150) return concept(env, 'tower', name, null, 'High-rise envelope too small after the 6 m clearance and fire road');
   const cap = useCap(env);
   const use = useOf(env.type);
   let best: { d: Design; gfa: number } | null = null;
+  let lastRingCut = false;
   const H = 300;
   for (const ax of axes(ctx)) {
     // Tower plate: rear band of the practical ground footprint, capped by plate size.
-    const prac = clean(opening(ground, s.minPlateWidthM));
+    const prac = clean(opening(groundCapped, s.minPlateWidthM));
     if (areaM2(prac) < 100) continue;
     for (const plateTarget of [MAX_PLATE[env.type], MAX_PLATE[env.type] * 0.7]) {
       let plate = rearBand(env, prac, ax, plateTarget);
       plate = clean(opening(plate, s.minPlateWidthM));
       if (areaM2(plate) < 100 || !hasSquare(plate, MR33.roofDeckM + 0.4)) continue;
       const zTop = zMax(env, plate, 'highrise', H);
-      const podium = ground;
+      const podium = groundCapped;
       const Ap = areaM2(podium);
       const At = areaM2(plate);
       const carsPerFloor = Math.max(1, Math.floor(Ap / s.parkingM2PerCar));
@@ -411,11 +414,19 @@ export function towerRecipe(env: RecipeEnv): Concept {
         ...prismsOf(env, plate, podH, z, nUse, use),
       ];
       // roof deck: 10 × 10 square inside the top plate
-      const core = ctx.frame.multi(offset(plate, -(MR33.roofDeckM / 2 + 0.2), JoinType.Miter))[0];
-      const dc = core ? centroid(core.outer) : centroid(ctx.plotRing);
-      const deck = orect(dc, ax, -5.1, 5.1, -5.1, 5.1);
+      // roof deck: try core centroids, then core vertices, until the square sits inside the plate
+      const cores = ctx.frame.multi(offset(plate, -(MR33.roofDeckM / 2 + 0.2), JoinType.Miter));
+      const cands: Vec2[] = [...cores.map((c) => centroid(c.outer)), ...cores.flatMap((c) => c.outer)];
+      let deck = orect(cands[0] ?? centroid(ctx.plotRing), ax, -5.1, 5.1, -5.1, 5.1);
+      for (const dc of cands) {
+        const sq = orect(dc, ax, -5.1, 5.1, -5.1, 5.1);
+        if (areaM2(difference(ctx.frame.ringPaths(sq), plate)) < 0.01) { deck = sq; break; }
+      }
       const bldg: DesignBuilding = { id: 'tower', regime: 'highrise', prisms, roofDeck: deck, roofZ: z, topZ: z + 1.5 };
       const ringP = clean(difference(intersect(offset(podium, MR33.fireRoadM, JoinType.Miter), ctx.plot), podium), 0.5);
+      // the 6 m ring must close inside the plot (MR 33 ข้อ 3); a ring cut by the boundary or ROW is no fire road
+      const ringNeed = difference(offset(podium, MR33.fireRoadM / 2, JoinType.Miter), podium);
+      if (areaM2(difference(ringNeed, ringP)) > 1) { lastRingCut = true; continue; }
       const perm = clean(difference(difference(ctx.plot, podium), ringP), 0.5);
       const site: SiteElement[] = [...siteEls(env, 'fire-road', ringP), ...siteEls(env, 'permeable', perm), ...pads(env, podium, ringP)];
       const cars = carsPerFloor * k + Math.floor((Ap - LOBBY_M2) / s.parkingM2PerCar);
@@ -424,7 +435,7 @@ export function towerRecipe(env: RecipeEnv): Concept {
       if (!best || gfa > best.gfa) best = { d, gfa };
     }
   }
-  if (!best) return concept(env, 'tower', name, null, 'No tower plate ≥ ' + s.minPlateWidthM + ' m wide with a 10 × 10 m roof deck fits under the height plane');
+  if (!best) return concept(env, 'tower', name, null, lastRingCut ? 'The 6 m fire-road ring around the podium would leave the plot (MR 33 ข้อ 3)' : 'No tower plate ≥ ' + s.minPlateWidthM + ' m wide with a 10 × 10 m roof deck fits under the height plane');
   return concept(env, 'tower', name, best.d, cap.reason);
 }
 
@@ -447,8 +458,10 @@ function lowFootprintCap(env: RecipeEnv, gfaGuess: number, largest: number): num
   return env.ctx.plotAreaM2 - req;
 }
 
-function buildLow(env: RecipeEnv, blocks: LowBlock[], id: ConceptKind, name: string, extraReason?: string): Concept {
+function buildLow(env: RecipeEnv, blocksIn: LowBlock[], id: ConceptKind, name: string, extraReason?: string): Concept {
   const { ctx, s } = env;
+  // a block is one connected piece; stray fragments would read as extra buildings too close together
+  const blocks = blocksIn.map((b) => ({ ...b, fp: largestPiece(ctx.frame, b.fp) })).filter((b) => areaM2(b.fp) > 1);
   const use = useOf(env.type);
   const cap = useCap(env);
   let footAll = newPaths();
@@ -486,6 +499,7 @@ function buildLow(env: RecipeEnv, blocks: LowBlock[], id: ConceptKind, name: str
     ks[bi]++;
   }
   const buildings: DesignBuilding[] = [];
+  let usedFoot = newPaths();
   let parkPodium = 0;
   let useLeft = gfaUse;
   for (let i = 0; i < blocks.length; i++) {
@@ -503,6 +517,7 @@ function buildLow(env: RecipeEnv, blocks: LowBlock[], id: ConceptKind, name: str
     const zU = nUse ? tops[k + nUse - 1] : zP;
     const prisms: Prism[] = [...prismsOf(env, b.fp, 0, zP, k, 'parking'), ...prismsOf(env, b.fp, zP, zU, nUse, use)];
     if (!prisms.length) continue;
+    usedFoot = union(usedFoot, b.fp);
     buildings.push({ id: blocks.length > 1 ? `block-${i + 1}` : 'block', regime: 'ordinary', prisms, roofZ: zU, topZ: zU });
   }
   // recompute requirement with the parking floors now counted in the base (#18)
@@ -510,8 +525,13 @@ function buildLow(env: RecipeEnv, blocks: LowBlock[], id: ConceptKind, name: str
   need = spacesFor(env, gfaUse - Math.max(0, useLeft), parkArea, maxH, units, units);
   const walk = needsRearWalkway(env.type) ? REAR_WALKWAY_M : 0;
   void walk;
-  const perm = clean(difference(open, surf.area), 0.5);
+  // blocks left empty by the use cap go back to open (permeable) ground
+  const openUsed = clean(difference(ctx.plot, usedFoot), 1);
+  const perm = clean(difference(openUsed, surf.area), 0.5);
   const site: SiteElement[] = [...siteEls(env, 'surface-parking', surf.area), ...siteEls(env, 'permeable', perm)];
+  if (id === 'lowrise-cluster' && buildings.length < 2) {
+    return concept(env, id, name, null, `The ${cap.reason ? 'use cap' : 'floor-area cap'} fits in one block; see the single-block design`);
+  }
   const d: Design = { buildings, site, parking: { podium: parkPodium, surface: surf.cars, basement: 0 } };
   const c = concept(env, id, name, d, [cap.reason, extraReason].filter(Boolean).join(' · ') || undefined);
   if (c.schedule && c.schedule.parkingProvided < c.schedule.parkingRequired) {
@@ -519,6 +539,18 @@ function buildLow(env: RecipeEnv, blocks: LowBlock[], id: ConceptKind, name: str
   }
   void need;
   return c;
+}
+
+function largestPiece(f: RecipeEnv['ctx']['frame'], p: P64): P64 {
+  const pieces = f.multi(p);
+  if (pieces.length <= 1) return p;
+  let best = pieces[0];
+  let bestA = -1;
+  for (const pc of pieces) {
+    const a = areaM2(f.polygonPaths(pc));
+    if (a > bestA) { bestA = a; best = pc; }
+  }
+  return f.polygonPaths(best);
 }
 
 /** Shrink fp by inward offsets until area ≤ target (and opening keeps it practical). */
@@ -595,7 +627,16 @@ function clusterAt(env: RecipeEnv, n: number, H: number): { ok: Concept | null; 
     const blocks: LowBlock[] = parts.map((p) => {
       const target = Math.min(areaM2(p) * scale, ORD_MAX / n);
       return { fp: shrinkTo(p, target, env.s.minPlateWidthM), floors: n, H };
-    }).filter((b) => areaM2(b.fp) >= 50);
+    }).filter((b) => areaM2(b.fp) >= 50 && zMax(env, b.fp, 'ordinary', H, H) >= H - 1e-6); // every block must sit inside the envelope at full height
+    // concave plots can leave pieces closer than the gap: keep the larger of any too-close pair
+    blocks.sort((a, b) => areaM2(b.fp) - areaM2(a.fp));
+    const kept: LowBlock[] = [];
+    for (const b of blocks) {
+      const grow = offset(b.fp, gap / 2 - 0.05, JoinType.Miter);
+      if (kept.every((k) => areaM2(intersect(grow, offset(k.fp, gap / 2 - 0.05, JoinType.Miter))) < 0.01)) kept.push(b);
+    }
+    blocks.length = 0;
+    blocks.push(...kept);
     if (blocks.length < 2) continue;
     const c = buildLow(env, blocks, 'lowrise-cluster', name, n < 8 && H <= 9 ? 'Blocks kept ≤ 9 m so a 4 m gap is enough (MR 55 ข้อ 48)' : undefined);
     if (c.status === 'ok' && (!bestC || (c.schedule!.gfaTotal > (bestC.schedule?.gfaTotal ?? 0)))) bestC = c;
@@ -606,7 +647,7 @@ function clusterAt(env: RecipeEnv, n: number, H: number): { ok: Concept | null; 
 // ---------------------------------------------------------------------------
 // 4. Shophouse row (retail)
 // ---------------------------------------------------------------------------
-export function shophouseRecipe(env: RecipeEnv, unitLimit = Infinity): Concept {
+export function shophouseRecipe(env: RecipeEnv, unitLimit = Infinity, storeyCap = 4): Concept {
   const name = 'Shophouse Row';
   const { ctx } = env;
   if (!ctx.roadEdges.length) return concept(env, 'shophouse-row', name, null, 'Shophouses need a road frontage');
@@ -616,13 +657,14 @@ export function shophouseRecipe(env: RecipeEnv, unitLimit = Infinity): Concept {
   const sb0 = roadSetback(e0.widthUsed);
   const frontToFar = sb0.datum === 'row' ? sb0.distanceM + e0.widthUsed : sb0.distanceM + e0.widthUsed / 2;
   const hAllowed = HEIGHT_PLANE_RATIO * frontToFar - 0.1;
-  let storeys = 4;
+  let storeys = storeyCap;
   while (storeys > 1 && SHOPHOUSE_GROUND_MIN_M + (storeys - 1) * SHOPHOUSE_UPPER_MIN_M > hAllowed) storeys--;
   const H = SHOPHOUSE_GROUND_MIN_M + (storeys - 1) * SHOPHOUSE_UPPER_MIN_M;
   const side = sideRearInsetM(H, H) + 0.05; // walls with openings: 3 m above 9 m (Ord. 54)
   const buildable = clean(difference(difference(ctx.plot, ctx.setbackCut), bufferLines(ctx.boundaryEdges.map((e) => f.line(e)), side)), 0.5);
   const prisms: Prism[] = [];
   let units = 0;
+  const unitAreas: number[] = [];
   const lanes: P64[] = [];
   const courts: P64[] = [];
   let row = newPaths();
@@ -648,7 +690,7 @@ export function shophouseRecipe(env: RecipeEnv, unitLimit = Infinity): Concept {
       depth -= 2;
     }
     if (depth < 8) continue;
-    // units of 4 m, rows ≤ 10 units / 40 m, then a 4 m break
+    // units of 4 m, rows ≤ 10 units / 40 m, then a break
     let s0 = 0;
     while (s0 + SHOPHOUSE.minUnitWidthM <= L) {
       const nRow = Math.min(SHOPHOUSE.maxUnitsPerRow, Math.floor((L - s0) / SHOPHOUSE.minUnitWidthM));
@@ -673,10 +715,12 @@ export function shophouseRecipe(env: RecipeEnv, unitLimit = Infinity): Concept {
         prisms.push(...prismsOf(env, unit, 0, SHOPHOUSE_GROUND_MIN_M, 1, 'retail'));
         if (storeys > 1) prisms.push(...prismsOf(env, unit, SHOPHOUSE_GROUND_MIN_M, H, storeys - 1, 'residential'));
         row = union(row, unit);
+        unitAreas.push(areaM2(unit) * storeys);
         units++;
       }
       lanes.push(clean(intersect(f.ringPaths(orect(a, ax, s0, s0 + nRow * SHOPHOUSE.minUnitWidthM, start + depth, start + depth + SHOPHOUSE.rearSpaceM)), ctx.plot), 0.5));
-      s0 += nRow * SHOPHOUSE.minUnitWidthM + SHOPHOUSE.rowGapM;
+      // row break: shophouse 4 m break, or the MR 55 ข้อ 48 spacing between buildings if wider
+      s0 += nRow * SHOPHOUSE.minUnitWidthM + Math.max(SHOPHOUSE.rowGapM, buildingSpacingM(H, H) + 0.1);
     }
     break; // one frontage keeps rows clear of each other
   }
@@ -684,7 +728,7 @@ export function shophouseRecipe(env: RecipeEnv, unitLimit = Infinity): Concept {
   const lane = lanes.reduce((s, p) => union(s, p), newPaths());
   const open = clean(difference(difference(ctx.plot, row), lane), 0.5);
   const rowGfa = areaM2(row) * storeys;
-  const need = shophouseParking(units, Array(units).fill(rowGfa / Math.max(1, units)), rowGfa, H);
+  const need = shophouseParking(units, unitAreas, rowGfa, H);
   const openM2 = ctx.plotAreaM2 - areaM2(row);
   const surf = surfaceParking(env, open, Math.min(need, Math.floor((0.47 * openM2 - areaM2(lane)) / env.s.parkingM2PerCar)));
   const perm = clean(difference(open, surf.area), 0.5);
@@ -695,11 +739,18 @@ export function shophouseRecipe(env: RecipeEnv, unitLimit = Infinity): Concept {
     ...siteEls(env, 'permeable', perm),
   ];
   const d: Design = { buildings: [{ id: 'row', regime: 'ordinary', prisms, roofZ: H, topZ: H }], site, parking: { podium: 0, surface: surf.cars, basement: 0 } };
-  const c = concept(env, 'shophouse-row', name, d, `${units} units × 4 m, ${storeys} storeys (shop + ${storeys - 1} floors living)`);
+  const c = concept(env, 'shophouse-row', name, d, `${units} units × 4 m, ${storeys} storeys (shop + ${storeys - 1} living floor${storeys - 1 === 1 ? "" : "s"})`);
+  if (c.schedule && c.schedule.parkingProvided < need && storeys > 2 && unitAreas.some((a) => a > 240)) {
+    return shophouseRecipe(env, unitLimit, storeys - 1); // units ≤ 240 m² need 1 space each, not 1 per 120 m²
+  }
   if (c.schedule && c.schedule.parkingProvided < need && surf.cars >= 1) {
     const perUnit = need / Math.max(1, units);
     const lim = Math.floor(surf.cars / perUnit);
-    if (lim >= 1 && lim < units) return shophouseRecipe(env, lim); // fewer units so every unit has its spaces
+    const next = Math.min(lim, units - 1);
+    if (next >= 2) return shophouseRecipe(env, next, storeyCap); // fewer units so every unit has its spaces
+  }
+  if (c.schedule && c.schedule.parkingProvided < need) {
+    return concept(env, 'shophouse-row', name, null, `Not enough open ground for 1 parking space per unit (Ord. 84(11)); ${surf.cars} of ${need} fit`);
   }
   if (c.schedule) {
     c.schedule.parkingRequired = need;

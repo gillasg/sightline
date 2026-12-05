@@ -140,7 +140,8 @@ export function buildModel(input: CheckInput): CheckModel {
   const plot = sanitizeRing(input?.plot);
   const ringAreaM2 = Math.abs(ringArea(plot));
   const providedArea = finiteOr(input?.plotAreaM2, 0);
-  const plotAreaM2 = ringAreaM2 > 1e-9 ? ringAreaM2 : providedArea > 0 ? providedArea : 0;
+  // engine-reported area is net of the road ROW; prefer it, never above the ring itself
+  const plotAreaM2 = providedArea > 0 ? Math.min(providedArea, ringAreaM2 > 1e-9 ? ringAreaM2 : providedArea) : ringAreaM2 > 1e-9 ? ringAreaM2 : 0;
 
   const tags = Array.isArray(input?.site?.edges) ? input.site.edges : [];
   const plotEdges: PlotEdge[] = [];

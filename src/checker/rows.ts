@@ -555,6 +555,7 @@ export function buildRows(input: CheckInput, model: CheckModel): CheckRow[] {
     let worstDist = 0;
     let worstLimit = 0;
     let worstAt: Vec2 | null = null;
+    let worstHr = false;
     for (let i = 0; i < model.buildings.length; i++) {
       for (let j = i + 1; j < model.buildings.length; j++) {
         const a = model.buildings[i];
@@ -580,6 +581,7 @@ export function buildRows(input: CheckInput, model: CheckModel): CheckRow[] {
           worstDist = pairDist;
           worstLimit = limit;
           worstAt = pairAt;
+          worstHr = a.highrise && b.highrise;
         }
       }
     }
@@ -593,7 +595,7 @@ export function buildRows(input: CheckInput, model: CheckModel): CheckRow[] {
       worstLimit,
       'm',
       '>=',
-      `Closest gap between buildings ${fmt(worstDist)} m vs ${fmt(worstLimit)} m (MR 55 ข้อ 48${worstLimit === HIGHRISE_SPACING_M ? '; shared high-rise fire road' : ''}).`,
+      `Closest gap between buildings ${fmt(worstDist)} m vs ${fmt(worstLimit)} m (MR 55 ข้อ 48${worstHr ? '; shared high-rise fire road' : ''}).`,
       [worstAt ? pin(worstAt[0], worstAt[1], 0) : null],
     );
   })());

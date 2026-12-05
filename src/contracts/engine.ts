@@ -244,7 +244,7 @@ export interface EngineResult {
   /** 'ok' normal; 'empty' nothing buildable (valid); 'invalid' plot refused. */
   status: 'ok' | 'empty' | 'invalid';
   notices: Notice[];
-  /** Cleaned plot actually used (after guard + ROW clipping). */
+  /** Guarded plot ring (edge indices match roadEdges); plotAreaM2 is net of the road ROW. */
   plot: Ring;
   plotAreaM2: number;
   roadEdges: ResolvedRoadEdge[];
@@ -265,7 +265,7 @@ export type WorkerRequest = { type: 'solve'; input: EngineInput };
 
 export type WorkerResponse =
   | { type: 'envelope'; rev: number; result: EngineResult } // concepts === null
-  | { type: 'concepts'; rev: number; concepts: Concept[]; timingsMs: Record<string, number> }
+  | { type: 'concepts'; rev: number; concepts: Concept[]; checks: CheckResult[]; timingsMs: Record<string, number> }
   | { type: 'error'; rev: number; message: string };
 
 // ---------- Checker ----------

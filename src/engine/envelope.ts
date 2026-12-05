@@ -38,6 +38,30 @@ export interface EnvelopeContext {
   /** Precomputed datum buffers keyed by purpose. */
   setbackCut: P64;
   clearanceCut: P64;
+  /** Min distance from the plot to any far ROW line (height plane bites only when z/2 exceeds it). */
+  farMin: number;
+  /** Memo of setback-only bases per (regime, inset). */
+  baseMemo: Map<string, P64>;
+  farPaths: Path64Like[];
+}
+
+type Path64Like = ReturnType<Frame['line']>;
+
+/** Clip a polyline to a box (keeps whole segments touching the box). */
+function clipLine(l: Polyline, minX: number, minY: number, maxX: number, maxY: number): Polyline {
+  const keep: Polyline = [];
+  for (let i = 0; i + 1 < l.length; i++) {
+    const a = l[i];
+    const b = l[i + 1];
+    const out = (a[0] < minX && b[0] < minX) || (a[0] > maxX && b[0] > maxX) || (a[1] < minY && b[1] < minY) || (a[1] > maxY && b[1] > maxY);
+    if (out) {
+      if (keep.length) break;
+      continue;
+    }
+    if (!keep.length) keep.push(a);
+    keep.push(b);
+  }
+  return keep.length >= 2 ? keep : l.slice(0, 2);
 }
 
 const ORDINARY_MAX_GFA = VERY_LARGE_GFA_M2 - 1; // "< 10,000"
@@ -69,6 +93,18 @@ function distPointSeg(p: Vec2, a: Vec2, b: Vec2): number {
   const L2 = dx * dx + dy * dy;
   const t = L2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2)) : 0;
   return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
+}
+function segsCross(a: Vec2, b: Vec2, c: Vec2, d: Vec2): boolean {
+  const o = (p: Vec2, q: Vec2, r: Vec2) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const d1 = o(c, d, a);
+  const d2 = o(c, d, b);
+  const d3 = o(a, b, c);
+  const d4 = o(a, b, d);
+  return d1 * d2 < 0 && d3 * d4 < 0;
+}
+function polylineCrossesRing(l: Polyline, r: Ring): boolean {
+  for (let i = 0; i + 1 < l.length; i++) for (let j = 0; j < r.length; j++) if (segsCross(l[i], l[i + 1], r[j], r[(j + 1) % r.length])) return true;
+  return false;
 }
 export function distToPolyline(p: Vec2, l: Polyline): number {
   let d = Infinity;
@@ -102,8 +138,14 @@ export function ringCentroid(r: Ring): Vec2 {
 }
 
 /** Build the shared context: clip plot to the current ROW, resolve datums. */
-export function buildContext(plotRing: Ring, roads: RoadEdgeIn[]): EnvelopeContext {
+export function buildContext(plotRing: Ring, roadsIn: RoadEdgeIn[]): EnvelopeContext {
   const frame = Frame.around(plotRing);
+  // Only road geometry near the plot matters (height plane reach ≤ ~200 m): clip for speed.
+  const xs = plotRing.map((p) => p[0]);
+  const ys = plotRing.map((p) => p[1]);
+  const R = 250;
+  const box = [Math.min(...xs) - R, Math.min(...ys) - R, Math.max(...xs) + R, Math.max(...ys) + R] as const;
+  const roads: RoadEdgeIn[] = roadsIn.map((e) => ({ edgeIndex: e.edgeIndex, road: { ...e.road, centreline: clipLine(e.road.centreline, ...box) } }));
   let plot = frame.ringPaths(plotRing);
   const c = ringCentroid(plotRing);
   // Clip back to the current ROW line (never to narrower surface polygons).
@@ -141,7 +183,21 @@ export function buildContext(plotRing: Ring, roads: RoadEdgeIn[]): EnvelopeConte
   for (let i = 0; i < plotRing.length; i++) {
     if (!roadIdx.has(i)) boundaryEdges.push([plotRing[i], plotRing[(i + 1) % plotRing.length]]);
   }
-  return { frame, plot, plotRing, plotAreaM2, roadEdges, boundaryEdges, farLines, setbackCut, clearanceCut };
+  let farMin = Infinity;
+  for (const l of farLines) for (const p of plotRing) farMin = Math.min(farMin, distToPolyline(p, l));
+  for (const l of farLines) for (const q of l) farMin = Math.min(farMin, distToRing(q, plotRing));
+  // a far line that crosses the plot (concave plots, roads cutting through) touches it: distance 0
+  for (const l of farLines) if (polylineCrossesRing(l, plotRing)) farMin = 0;
+  return {
+    frame, plot, plotRing, plotAreaM2, roadEdges, boundaryEdges, farLines, setbackCut, clearanceCut,
+    farMin: Number.isFinite(farMin) ? farMin : 1e9, baseMemo: new Map(), farPaths: farLines.map((l) => frame.line(l)),
+  };
+}
+
+function distToRing(p: Vec2, r: Ring): number {
+  let d = Infinity;
+  for (let i = 0; i < r.length; i++) d = Math.min(d, distPointSeg(p, r[i], r[(i + 1) % r.length]));
+  return d;
 }
 
 /** Floor tops (z of each floor's ceiling). */
@@ -168,19 +224,23 @@ export function sliceAt(ctx: EnvelopeContext, zTop: number, o: SliceOpts): P64 {
   const f = ctx.frame;
   let a = ctx.plot;
   if (o.setbacks) {
-    a = difference(a, ctx.setbackCut);
-    if (o.regime === 'ordinary') {
-      const d = sideRearInsetM(zTop, o.buildingHeightM);
-      a = difference(a, bufferLines(ctx.boundaryEdges.map((e) => f.line(e)), d + SAFETY_M));
-    } else {
-      a = difference(a, offsetInsetAll(ctx));
+    const inset = o.regime === 'ordinary' ? sideRearInsetM(zTop, o.buildingHeightM) : -1;
+    const key = `${o.regime}|${inset}`;
+    let base = ctx.baseMemo.get(key);
+    if (!base) {
+      base = difference(a, ctx.setbackCut);
+      if (o.regime === 'ordinary') base = difference(base, bufferLines(ctx.boundaryEdges.map((e) => f.line(e)), inset + SAFETY_M));
+      else base = difference(base, offsetInsetAll(ctx));
+      base = clean(base);
+      ctx.baseMemo.set(key, base);
     }
+    a = base;
   }
-  if (o.heightPlane && zTop > 0 && ctx.farLines.length) {
+  if (o.heightPlane && zTop > 0 && ctx.farLines.length && zTop / 2 + SAFETY_M > ctx.farMin) {
     // ceiling = 2 × distance to far ROW line → keep points with distance ≥ z/2
-    a = difference(a, bufferLines(ctx.farLines.map((l) => f.line(l)), zTop / 2 + SAFETY_M));
+    a = clean(difference(a, bufferLines(ctx.farPaths, zTop / 2 + SAFETY_M)));
   }
-  return clean(a);
+  return a;
 }
 
 const insetCache = new WeakMap<EnvelopeContext, P64>();

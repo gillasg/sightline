@@ -10,8 +10,11 @@ import type {
 } from '../contracts/engine';
 import type { Interpretations, RuleId } from '../contracts/rules';
 import type { PresetPlot } from '../contracts/site';
+import type { SiteContext, Road } from '../contracts/site';
 import { defaultSettings } from '../contracts/defaults';
 import { FIXTURES, type FixtureId } from '../../fixtures';
+import { EngineBridge } from './bridge';
+import { reresolve } from './site';
 
 export type PresetId = PresetPlot['id'] | 'custom';
 export type Mode = 'allowed' | 'concepts';
@@ -46,7 +49,13 @@ export interface AppState {
   sun: SunState;
 
   rev: number;
+  site: SiteContext;
+  /** All known roads (for re-matching edges after edits). */
+  roads: Road[];
   solving: boolean;
+  /** Concepts shown belong to an older revision (new ones computing). */
+  conceptsStale: boolean;
+  engineError: string | null;
   result: EngineResult | null;
   checks: CheckResult[];
   /** Last refusal message (e.g. self-intersecting drag), cleared on next good edit. */
@@ -71,6 +80,10 @@ export interface AppState {
   setReferenceOpen(o: boolean): void;
   setSun(s: Partial<SunState>): void;
   setFlash(msg: string | null): void;
+  setRoads(roads: Road[]): void;
+  setSite(site: SiteContext): void;
+  /** Push the current inputs to the engine worker. */
+  solve(): void;
 }
 
 function bangkokToday(): SunState {
@@ -84,15 +97,47 @@ function fixtureFor(id: PresetId, t: BuildingType): FixtureId | null {
   return id;
 }
 
+let bridge: EngineBridge | null = null;
+
 export const useApp = create<AppState>((set, get) => {
-  const loadFixture = () => {
-    const { presetId, buildingType } = get();
-    const fid = fixtureFor(presetId, buildingType);
+  const getBridge = () => {
+    if (bridge || typeof Worker === 'undefined') return bridge;
+    bridge = new EngineBridge({
+      onEnvelope(result) {
+        if (result.rev < get().rev) return;
+        set({ result: { ...result, concepts: get().result?.concepts ?? null }, conceptsStale: true, engineError: null });
+      },
+      onConcepts(rev, concepts, checks) {
+        if (rev < get().rev) return;
+        const r = get().result;
+        const sel = get().selectedConcept;
+        const keep = sel && concepts.some((c) => c.id === sel && c.status === 'ok') ? sel : concepts.find((c) => c.status === 'ok')?.id ?? null;
+        set({ result: r ? { ...r, concepts } : r, checks, conceptsStale: false, selectedConcept: keep });
+      },
+      onError(_rev, message) {
+        set({ engineError: message });
+      },
+      onBusy(busy) {
+        set({ solving: busy });
+      },
+    });
+    return bridge;
+  };
+  /** Bump revision and solve. */
+  const bump = (patch: Partial<AppState>) => {
+    set({ ...patch, rev: get().rev + 1 });
+    get().solve();
+  };
+  const loadFixture = (id: PresetId, t: BuildingType) => {
+    const fid = fixtureFor(id, t);
     if (!fid) return;
     const fx = FIXTURES[fid];
-    set({ result: fx.result, checks: fx.checks, solving: false, selectedConcept: get().selectedConcept ?? firstOk(fx.result) });
+    // instant first frame from the fixture; the worker replaces it right after
+    set({ result: fx.result, checks: fx.checks, site: fx.input.site, plot: fx.input.plot, conceptsStale: true });
   };
   const initial = FIXTURES.soi22;
+  const allRoads = new Map<string, Road>();
+  for (const f of Object.values(FIXTURES)) for (const r of f.input.site.roads) allRoads.set(r.id, r);
   return {
     presetId: 'soi22',
     plot: initial.input.plot,
@@ -109,43 +154,52 @@ export const useApp = create<AppState>((set, get) => {
     referenceOpen: false,
     sun: bangkokToday(),
     rev: 1,
+    site: initial.input.site,
+    roads: [...allRoads.values()],
     solving: false,
+    conceptsStale: false,
+    engineError: null,
     result: initial.result,
     checks: initial.checks,
     flash: null,
 
+    solve() {
+      const st = get();
+      const b = getBridge();
+      if (!b) return;
+      b.solve({ rev: st.rev, plot: st.plot, site: { ...st.site, plot: st.plot }, buildingType: st.buildingType, settings: st.settings, overrides: st.overrides });
+    },
     setPreset(id) {
-      const fid = fixtureFor(id, get().buildingType);
-      const plot = fid ? FIXTURES[fid].input.plot : get().plot;
-      set({ presetId: id, plot, overrides: [], selectedConcept: null, focusRule: null, rev: get().rev + 1 });
-      loadFixture();
+      set({ presetId: id, overrides: [], focusRule: null });
+      loadFixture(id, get().buildingType);
+      bump({});
     },
     setPlot(plot) {
-      set({ plot, presetId: 'custom', rev: get().rev + 1, flash: null });
+      const site = reresolve(plot, get().site, get().roads);
+      bump({ plot, site, presetId: 'custom', flash: null });
     },
     setBuildingType(t) {
       const s = defaultSettings(t);
-      set({ buildingType: t, settings: { ...s, interpretations: get().settings.interpretations, rainBonusPct: get().settings.rainBonusPct, areaUnit: get().settings.areaUnit }, selectedConcept: null, rev: get().rev + 1 });
-      loadFixture();
+      bump({ buildingType: t, settings: { ...s, interpretations: get().settings.interpretations, rainBonusPct: get().settings.rainBonusPct, areaUnit: get().settings.areaUnit, rulesOff: get().settings.rulesOff } });
     },
     setSettings(p) {
-      set({ settings: { ...get().settings, ...p }, rev: get().rev + 1 });
+      bump({ settings: { ...get().settings, ...p } });
     },
     setInterpretation(k, v) {
       const s = get().settings;
-      set({ settings: { ...s, interpretations: { ...s.interpretations, [k]: v } }, rev: get().rev + 1 });
+      bump({ settings: { ...s, interpretations: { ...s.interpretations, [k]: v } } });
     },
     toggleRuleOff(id) {
       const s = get().settings;
       const off = s.rulesOff.includes(id) ? s.rulesOff.filter((r) => r !== id) : [...s.rulesOff, id];
-      set({ settings: { ...s, rulesOff: off }, rev: get().rev + 1 });
+      bump({ settings: { ...s, rulesOff: off } });
     },
     setOverride(o) {
       const rest = get().overrides.filter((x) => x.edgeIndex !== o.edgeIndex);
-      set({ overrides: [...rest, o], rev: get().rev + 1 });
+      bump({ overrides: [...rest, o] });
     },
     clearOverride(i) {
-      set({ overrides: get().overrides.filter((x) => x.edgeIndex !== i), rev: get().rev + 1 });
+      bump({ overrides: get().overrides.filter((x) => x.edgeIndex !== i) });
     },
     setAreaUnit(u) {
       set({ settings: { ...get().settings, areaUnit: u } });
@@ -179,6 +233,14 @@ export const useApp = create<AppState>((set, get) => {
     },
     setFlash(msg) {
       set({ flash: msg });
+    },
+    setRoads(roads) {
+      const m = new Map<string, Road>(get().roads.map((r) => [r.id, r]));
+      for (const r of roads) m.set(r.id, r);
+      set({ roads: [...m.values()] });
+    },
+    setSite(site) {
+      bump({ site, plot: site.plot });
     },
   };
 });
