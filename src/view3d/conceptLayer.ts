@@ -94,6 +94,7 @@ export class ConceptLayer {
       for (const prism of building.prisms) {
         this.addPrism(prism, focus, materials, ghost, bodyMat);
         if (!ghost) this.addParapet(prism, building.prisms, focus, materials);
+        if (!ghost) this.addTerrace(prism, building.prisms, focus, materials);
         if (!ghost) {
           floorPairs.push(...floorLineSegments(prism.footprint.outer, focus, prism.z0, prism.z1, prism.floors, prism.footprint.holes));
         }
@@ -191,6 +192,34 @@ export class ConceptLayer {
       l.renderOrder = 7;
       this.group.add(l);
     }
+  }
+
+  /**
+   * Podium roof left open around a tower shaft reads as a landscaped terrace
+   * (sage, like the permeable ground), so a slim tower on a podium is legible.
+   */
+  private addTerrace(prism: Prism, all: Prism[], focus: Focus, materials: ViewMaterials): void {
+    const area = (r: Prism['footprint']['outer']) => {
+      let a = 0;
+      for (let i = 0; i < r.length; i++) {
+        const p = r[i];
+        const q = r[(i + 1) % r.length];
+        a += p[0] * q[1] - q[0] * p[1];
+      }
+      return Math.abs(a) / 2;
+    };
+    const own = area(prism.footprint.outer);
+    const above = all.filter((o) => o !== prism && Math.abs(o.z0 - prism.z1) < 0.05);
+    if (!above.length || prism.z1 < 3) return;
+    const upper = above.reduce((s, o) => s + area(o.footprint.outer), 0);
+    // only a podium carrying a clearly smaller shaft (under 75% of its plate)
+    if (upper > own * 0.75) return;
+    const g = planarGeometry([prism.footprint], focus, prism.z1 + 0.05);
+    if (!g) return;
+    const mesh = new THREE.Mesh(g, materials.site.permeable ?? materials.site.paved);
+    mesh.receiveShadow = true;
+    mesh.renderOrder = 6;
+    this.group.add(mesh);
   }
 
   private addPins(check: CheckResult | null, focus: Focus, materials: ViewMaterials): void {

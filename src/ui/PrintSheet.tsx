@@ -12,6 +12,7 @@ import { SectionView } from '../app/Section';
 import { Y10 } from '../law/zones';
 import { buildChecklist } from './registry';
 import { CompareTable } from './modes/ConceptsPanel';
+import { lineShort, stationNameEn } from '../app/stationNames';
 import { siteMetaFor, presetName } from './site';
 import { formatArea, formatCheckComparison, formatLength, formatRaiNganWah } from './format';
 
@@ -87,7 +88,7 @@ function Sheet() {
           <div>
             {roads.map((e) => `${e.road.name} · ROW ${formatLength(e.widthUsed)} (${e.road.planned && Math.abs(e.road.planned.width - e.widthUsed) < 0.05 ? `planned widening ${e.road.planned.projectCode}, current ${formatLength(e.road.rowWidth)} ${e.road.rowSource}` : e.road.rowSource})`).join(' · ') || 'No public road frontage'}
           </div>
-          {site.nearestStation ? <div>Nearest rail station: {site.nearestStation.station.name}, {Math.round(site.nearestStation.distM)} m</div> : null}
+          {site.nearestStation ? <div>Nearest rail station: {lineShort(site.nearestStation.station.line)} {stationNameEn(site.nearestStation.station.name)}, {Math.round(site.nearestStation.distM)} m</div> : null}
         </div>
         <div className="text-[6.5pt] leading-snug">
           <div className="font-medium">Data provenance</div>
@@ -138,7 +139,7 @@ function Sheet() {
       {concepts.length ? (
         <section className="mt-2">
           <div className="smallcaps border-b border-ink text-[7pt]">Concept comparison</div>
-          <CompareTable concepts={concepts} printable />
+          <CompareTable concepts={concepts.filter((c) => c.status === 'ok')} printable />
         </section>
       ) : null}
 

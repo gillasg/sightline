@@ -12,16 +12,34 @@ building type (condo, hotel, office, retail). Sightline shows:
   < 10,000 m², or high-rise), drawn as a sage volume. Each rule that removes
   space can be cut away in brick hatch with the area it costs (`−X m²`) and its
   Thai clause.
-- **Concepts:** three generated massing schemes per type, each re-measured by an
-  independent checker (`15/15 PASS`). You can compare them side by side: GFA, FAR
-  used, net saleable area at an editable (ochre, assumed) efficiency, parking
-  stalls, floors and area, units, height, the tightest check and the checker score.
+- **Concepts:** up to five generated massing schemes per type, each re-measured
+  by an independent checker (`15/15 PASS`):
+  - *Sukhumvit Tower:* podium plus a stepped tower that fills the 2:1 wedge for
+    maximum floor area.
+  - *Slim Point Tower:* a slender shaft (about 55–65% of the podium plate)
+    centred on a landscaped podium terrace, so it is taller and less dense.
+  - *Low-Rise Single Block* and *Low-Rise Split Cluster:* under 23 m, with each
+    building under 10,000 m².
+  - *Courtyard Mid-Rise:* a U-shaped block with arms at least 12 m wide around a
+    landscaped court. On tight plots it becomes an L around a corner court.
+  - *Retail:* Shophouse Row, Low-Rise Retail Block and Courtyard Retail.
+
+  On the four presets, high-rise plots get 5 passing schemes, and the 5 m soi and
+  every retail case get 3. You can compare the schemes side by side: GFA, net
+  saleable area at an editable (ochre, assumed) efficiency, units, height and
+  checker score up front, then the GFA limit, FAR, parking and tightest check
+  under "More details".
 - **The sightline section:** a live 2D cut A–A′ showing the 2:1 height plane
   from the far ROW line. A slider moves the cut across the frontage, and the
   same cut is drawn on the 3D site.
 - **Sun and context:** real solar position for Bangkok (06:00–19:00, any date)
   with crisp shadows on 83,783 official BMA buildings plus 1,706 OpenStreetMap
-  gap-fill footprints, plus Day / Dusk lighting.
+  gap-fill footprints, plus Day / Dusk lighting. Canals and ponds are drawn in
+  slate blue, and the three nearest BTS / MRT stations within 1 km are pinned
+  with their straight-line distance and a 500 m ring.
+- **Viewer:** Iso · Street · Top camera presets, live edge lengths while dragging
+  a plot corner, filmic lighting with paper-toned distance fog, and callouts
+  tied to the massing by hairline leaders.
 - **Output:** a one-page A4 feasibility sheet through the browser's print dialog
   (Save as PDF), an SVG export of the section, and a shareable URL that keeps
   the preset, type, mode, concept, cut, hour and camera.
@@ -129,15 +147,15 @@ a real-device figure.
 
 | Metric | Value |
 |---|---|
-| Main JS bundle | 1,058 kB, **289 kB gzip** |
-| Engine worker | 185 kB, 54 kB gzip |
+| Main JS bundle | 1,090 kB, **296 kB gzip** |
+| Engine worker | 189 kB, 55 kB gzip |
 | 2D map (MapLibre, lazy chunk) | 298 kB gzip, loaded only when opened |
 | Preset fixtures (lazy, first frame) | 10–17 kB gzip each |
 | First load transfer, preset view (live site) | 767 kB |
 | First contentful paint (live GitHub Pages, phone / desktop) | 0.5 s / 2.0 s |
 | First 3D frame with envelope (live, software GL) | 3.5 s / 5.3 s |
-| Envelope solve (Node, median of 15) | 2.5–19 ms per preset |
-| Concept generation (Node, median of 15) | 6–178 ms per preset |
+| Envelope solve (Node, median of 15) | 2.7–21 ms per preset |
+| Concept generation, all recipes (Node, median of 15, in a Web Worker) | 13–307 ms per preset |
 | Orbit frame rate, 1440×900 at DPR 1 (software GL) | 11–12 fps |
 | Orbit frame rate, 390×844 at DPR 2 (software GL) | 12–13 fps |
 
@@ -149,9 +167,11 @@ GPU frame rate on real desktop and mobile devices has not been measured.
   tiles, road names, formatting, UI registry, sun helpers and an app smoke test.
 - **Golden checker cases** (D1–D6) with hand-worked expected values.
 - **Fuzz:** 200 random plots (convex, concave, star, sliver, tiny and very large)
-  across all four building types gave 311 designs, none of which crashed, went
-  non-finite, left the plot or exceeded FAR. The independent checker passes
-  **311 of 311 (100%)**, including the 6 m fire-road ring on acute-corner plots;
+  across all four building types gave 434 designs (all seven recipes, including
+  Slim Point Tower and Courtyard), none of which crashed, went non-finite, left
+  the plot or exceeded FAR. The independent checker passes **434 of 434 (100%)**,
+  including the 6 m fire-road ring on acute-corner plots and the 10 × 10 m roof
+  deck on slim tapered tower tops;
   `npm test` now asserts every checker row passes, not just structural safety.
   Checker fuzz covers 120 random rings and 80 random designs.
 - `npm run lint` (ESLint) and `tsc -b` are clean.

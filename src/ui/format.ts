@@ -247,6 +247,8 @@ export function shortConceptName(name: string): string {
   return name
     .replace(/^Sukhumvit\s+/i, '')
     .replace(/^Low-Rise\s+/i, '')
+    .replace(/^Slim Point Tower$/i, 'Slim Tower')
+    .replace(/^Courtyard (Mid-Rise|Retail)$/i, 'Courtyard')
     .replace(/\s+/g, ' ')
     .trim();
 }

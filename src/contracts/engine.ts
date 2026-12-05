@@ -190,8 +190,10 @@ export interface Design {
 
 export type ConceptKind =
   | 'tower' // Sukhumvit Tower: podium + tower
+  | 'tower-slim' // Slim Point Tower: slender shaft centred on a podium terrace
   | 'lowrise-block' // single < 23 m / < 10,000 m² block
   | 'lowrise-cluster' // several < 23 m blocks around courts
+  | 'courtyard' // < 23 m U-shaped block around a landscaped court
   | 'shophouse-row' // retail: 4 m bays along frontage
   | 'retail-block'; // retail: low-rise block
 

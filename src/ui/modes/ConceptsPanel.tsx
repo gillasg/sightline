@@ -431,7 +431,7 @@ export function CompareTable({ concepts, printable = false }: { concepts: Concep
           </table>
         </MoreDetails>
       )}
-      <p className="mt-1 text-[9px] leading-snug text-ink-2">
+      <p className={cn('mt-1 text-[9px] leading-snug text-ink-2', printable && 'hidden')}>
         Net saleable = efficiency × use floors (parking, lobby and plant excluded). Parking area counts in GFA. Tightest check = the passing rule closest to its limit, as measured by the independent checker. Ochre = assumed input.
       </p>
     </section>
@@ -479,7 +479,7 @@ export function ConceptsPanel() {
           </div>
         </div>
         {conceptView === 'compare' ? (
-          <CompareTable concepts={concepts} />
+          <CompareTable concepts={concepts.filter((c) => c.status === 'ok')} />
         ) : (
           <div className="space-y-1.5">
             {concepts.map((concept) => (

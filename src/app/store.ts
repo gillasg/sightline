@@ -157,6 +157,11 @@ export const useApp = create<AppState>((set, get) => {
     get().solve();
   };
   /** Paint the preset's fixture frame (lazy chunk), then solve live. */
+  // a concept the user (or a deep link) picked survives a preset frame that still offers it fitted
+  const keepOrFlagship = (concepts: Concept[], checks: CheckResult[]): ConceptKind | null => {
+    const sel = get().selectedConcept;
+    return get().conceptPicked && sel && concepts.some((c) => c.id === sel && c.status === 'ok') ? sel : flagship(concepts, checks);
+  };
   const showPreset = (id: PresetId, t: BuildingType) => {
     const fid = fixtureFor(id, t);
     if (!fid) {
@@ -167,7 +172,7 @@ export const useApp = create<AppState>((set, get) => {
       .then((fx) => {
         if (get().presetId !== id) return; // user moved on
         const same = fx.input.buildingType === t;
-        set({ result: same ? fx.result : { ...fx.result, concepts: null }, checks: same ? fx.checks : [], site: fx.input.site, plot: fx.input.plot, conceptsStale: true, ...(same && fx.result.concepts ? { selectedConcept: flagship(fx.result.concepts, fx.checks) } : {}) });
+        set({ result: same ? fx.result : { ...fx.result, concepts: null }, checks: same ? fx.checks : [], site: fx.input.site, plot: fx.input.plot, conceptsStale: true, ...(same && fx.result.concepts ? { selectedConcept: keepOrFlagship(fx.result.concepts, fx.checks) } : {}) });
         bump({});
       })
       .catch(() => bump({}));

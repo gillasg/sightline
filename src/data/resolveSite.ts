@@ -339,8 +339,8 @@ function pointToRing(x: number, y: number, ring: Ring): number {
 
 function provenance(data: SiteData): string {
   const baked = data.bakedAt ?? data.manifest?.bakedAt ?? 'unknown';
-  const osmLabel = /^applied/i.test(data.osmGapFill ?? '')
-    ? 'OSM gap-fill'
+  const osmLabel = /^(applied|complete)/i.test(data.osmGapFill ?? '')
+    ? 'OSM gap-fill (Geofabrik, ODbL)'
     : 'OSM gap-fill skipped';
   return `Data: BMA CPUD (zoning 2556, roads, buildings 2564–2568) · ${osmLabel} · baked ${baked}`;
 }
