@@ -1,0 +1,246 @@
+/**
+ * Shared materials. SPEC §9.4 palette: flat paper, ink lines, muted brick-red
+ * cutaways, sage permeable surfaces. Materials are created once per viewer and
+ * reused across result rebuilds; only geometries are replaced.
+ */
+import * as THREE from 'three';
+
+export const COLORS = {
+  paper: 0xf4efe6,
+  panel: 0xfbf8f2,
+  ink: 0x1f1d1a,
+  ink2: 0x5e5a53,
+  hairline: 0xd9d2c5,
+  fail: 0xa84b3c,
+  failTint: 0xe9cfc8,
+  pass: 0x5e7a55,
+  passTint: 0xd5dfcc,
+  flag: 0xb08a3e,
+  card: 0xe8e3d9,
+  ground: 0xf1ece2,
+  road: 0xdfd8cb,
+  envelope: 0xc9b48c,
+  concept: 0xfdfbf6,
+  parking: 0xe2dccf,
+} as const;
+
+function hatchMaterial(base: number, line: number, spacing: number, opacity: number): THREE.ShaderMaterial {
+  const m = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(COLORS.fail) },
+      uBase: { value: base },
+      uLine: { value: line },
+      uSpacing: { value: spacing },
+      uStrength: { value: opacity },
+    },
+    vertexShader: /* glsl */ `
+      varying vec3 vPos;
+      varying vec3 vNrm;
+      void main() {
+        vPos = position;
+        vNrm = normalize(mat3(modelMatrix) * normal);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uColor;
+      uniform float uBase;
+      uniform float uLine;
+      uniform float uSpacing;
+      uniform float uStrength;
+      varying vec3 vPos;
+      varying vec3 vNrm;
+
+      float lineMask(vec2 p) {
+        float f = fract((p.x + p.y) / uSpacing);
+        float d = min(f, 1.0 - f);
+        return 1.0 - smoothstep(0.03, 0.085, d);
+      }
+
+      void main() {
+        float m;
+        if (abs(vNrm.y) > 0.55) {
+          m = lineMask(vec2(vPos.x, vPos.z));
+        } else if (abs(vNrm.x) > abs(vNrm.z)) {
+          m = lineMask(vec2(vPos.z, vPos.y));
+        } else {
+          m = lineMask(vec2(vPos.x, vPos.y));
+        }
+        float a = (uBase + uLine * m) * uStrength;
+        gl_FragColor = vec4(uColor, a);
+      }
+    `,
+    transparent: true,
+    depthWrite: true,
+    side: THREE.DoubleSide,
+  });
+  return m;
+}
+
+export class ViewMaterials {
+  readonly envelope: THREE.MeshStandardMaterial;
+  readonly envelopeEdge: THREE.LineBasicMaterial;
+  readonly cutawayStrong: THREE.ShaderMaterial;
+  readonly cutawayFaint: THREE.ShaderMaterial;
+  readonly cutawayEdge: THREE.LineBasicMaterial;
+  readonly cutawayEdgeFaint: THREE.LineBasicMaterial;
+  readonly card: THREE.MeshStandardMaterial;
+  readonly cardEdge: THREE.LineBasicMaterial;
+  readonly ground: THREE.MeshStandardMaterial;
+  readonly road: THREE.MeshStandardMaterial;
+  readonly plotInk: THREE.MeshBasicMaterial;
+  readonly plotHairline: THREE.MeshBasicMaterial;
+  readonly handleFill: THREE.MeshBasicMaterial;
+  readonly handleMidFill: THREE.MeshBasicMaterial;
+  readonly handleEdge: THREE.MeshBasicMaterial;
+  readonly concept: THREE.MeshStandardMaterial;
+  readonly conceptParking: THREE.MeshStandardMaterial;
+  readonly conceptGhost: THREE.MeshStandardMaterial;
+  readonly conceptEdge: THREE.LineBasicMaterial;
+  readonly conceptFloor: THREE.LineBasicMaterial;
+  readonly ghostBuilding: THREE.MeshStandardMaterial;
+  readonly ghostEdge: THREE.LineDashedMaterial;
+  readonly pin: THREE.MeshBasicMaterial;
+  readonly flash: THREE.LineBasicMaterial;
+  readonly site: Record<string, THREE.MeshBasicMaterial>;
+
+  constructor() {
+    this.envelope = new THREE.MeshStandardMaterial({
+      color: COLORS.envelope,
+      roughness: 1,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.04,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    this.envelopeEdge = new THREE.LineBasicMaterial({
+      color: COLORS.ink,
+      transparent: true,
+      opacity: 0.34,
+      depthWrite: false,
+    });
+    this.cutawayStrong = hatchMaterial(0.04, 0.55, 0.95, 1);
+    this.cutawayFaint = hatchMaterial(0.002, 0.022, 1.0, 0.4);
+    this.cutawayFaint.depthWrite = false;
+    this.cutawayEdge = new THREE.LineBasicMaterial({
+      color: COLORS.fail,
+      transparent: true,
+      opacity: 0.85,
+    });
+    this.cutawayEdgeFaint = new THREE.LineBasicMaterial({
+      color: COLORS.fail,
+      transparent: true,
+      opacity: 0.3,
+    });
+    this.card = new THREE.MeshStandardMaterial({ color: COLORS.card, roughness: 1, metalness: 0 });
+    this.cardEdge = new THREE.LineBasicMaterial({
+      color: COLORS.ink,
+      transparent: true,
+      opacity: 0.32,
+      depthWrite: false,
+    });
+    this.ground = new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1, metalness: 0 });
+    this.road = new THREE.MeshStandardMaterial({ color: COLORS.road, roughness: 1, metalness: 0 });
+    this.plotInk = new THREE.MeshBasicMaterial({ color: COLORS.ink });
+    this.plotHairline = new THREE.MeshBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.55 });
+    this.handleFill = new THREE.MeshBasicMaterial({
+      color: COLORS.panel,
+      transparent: true,
+      opacity: 0.98,
+      depthTest: false,
+    });
+    this.handleMidFill = new THREE.MeshBasicMaterial({
+      color: COLORS.paper,
+      transparent: true,
+      opacity: 0.85,
+      depthTest: false,
+    });
+    this.handleEdge = new THREE.MeshBasicMaterial({ color: COLORS.ink, depthTest: false });
+    this.concept = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.9,
+      metalness: 0,
+      emissive: 0xffffff,
+      emissiveIntensity: 0.05,
+    });
+    this.conceptParking = new THREE.MeshStandardMaterial({
+      color: COLORS.parking,
+      roughness: 1,
+      metalness: 0,
+    });
+    this.conceptGhost = new THREE.MeshStandardMaterial({
+      color: COLORS.concept,
+      roughness: 1,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+    });
+    this.conceptEdge = new THREE.LineBasicMaterial({
+      color: COLORS.ink,
+      transparent: true,
+      opacity: 0.8,
+    });
+    this.conceptFloor = new THREE.LineBasicMaterial({
+      color: COLORS.ink,
+      transparent: true,
+      opacity: 0.26,
+      depthWrite: false,
+    });
+    this.ghostBuilding = new THREE.MeshStandardMaterial({
+      color: COLORS.card,
+      roughness: 1,
+      metalness: 0,
+      transparent: true,
+      opacity: 0.3,
+      depthWrite: false,
+    });
+    this.ghostEdge = new THREE.LineDashedMaterial({
+      color: COLORS.ink2,
+      dashSize: 1.4,
+      gapSize: 1.1,
+      transparent: true,
+      opacity: 0.55,
+    });
+    this.pin = new THREE.MeshBasicMaterial({
+      color: COLORS.fail,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.flash = new THREE.LineBasicMaterial({ color: COLORS.fail, depthTest: false });
+
+    const site = (color: number, opacity = 1) =>
+      new THREE.MeshBasicMaterial({
+        color,
+        transparent: opacity < 1,
+        opacity,
+        depthWrite: opacity >= 1,
+        polygonOffset: true,
+        polygonOffsetFactor: -1,
+        polygonOffsetUnits: -1,
+        side: THREE.DoubleSide,
+      });
+    this.site = {
+      'fire-road': site(0xd2cabb),
+      'fire-truck-pad': site(COLORS.pass, 0.24),
+      'ambulance-pad': site(COLORS.pass, 0.24),
+      'surface-parking': site(0xd7d0c3),
+      permeable: site(COLORS.pass, 0.32),
+      pavers: site(0xe3ddd1),
+      paved: site(0xdcd5c8),
+      driveway: site(0xd7d0c3),
+      'rear-lane': site(0xd2cabb),
+      'light-court': site(0xefe9de),
+      courtyard: site(0xefe9de),
+    };
+  }
+
+  dispose(): void {
+    for (const value of Object.values(this)) {
+      if (value instanceof THREE.Material) value.dispose();
+    }
+    for (const m of Object.values(this.site)) m.dispose();
+  }
+}

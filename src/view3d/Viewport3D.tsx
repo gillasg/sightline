@@ -1,0 +1,119 @@
+/**
+ * Thin React wrapper around createViewer. The renderer is created once and
+ * only diffed on prop changes — never recreated.
+ */
+import { useEffect, useRef, type CSSProperties, type JSX } from 'react';
+import type { CheckResult, ConceptKind, EngineResult, Regime } from '../contracts/engine';
+import type { Ring, Vec2 } from '../contracts/geometry';
+import type { RuleId } from '../contracts/rules';
+import type { ContextBuilding } from '../contracts/site';
+import { createViewer, type Viewer, type ViewerOptions } from './viewer';
+
+export interface Viewport3DProps {
+  buildings?: ContextBuilding[];
+  roads?: { centreline: Vec2[]; width: number }[];
+  plot: Ring;
+  roadEdgeIndices?: number[];
+  result: EngineResult | null;
+  checks?: CheckResult[];
+  mode: 'allowed' | 'concepts';
+  regime: Regime;
+  selectedConcept: ConceptKind | null;
+  focusRule: RuleId | null;
+  editable?: boolean;
+  sun: Date;
+  camera?: 'perspective' | 'axonometric';
+  onPlotChange(ring: Ring, o: { commit: boolean }): void;
+  onRefuse(msg: string): void;
+  onPinClick?(ruleId: RuleId): void;
+  onCutawayClick?(ruleId: RuleId): void;
+  className?: string;
+  style?: CSSProperties;
+}
+
+const NO_BUILDINGS: ContextBuilding[] = [];
+const NO_ROADS: { centreline: Vec2[]; width: number }[] = [];
+const NO_CHECKS: CheckResult[] = [];
+const NO_EDGES: number[] = [];
+
+export function Viewport3D(props: Viewport3DProps): JSX.Element {
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const viewerRef = useRef<Viewer | null>(null);
+  const optsRef = useRef<ViewerOptions>({
+    onPlotChange: props.onPlotChange,
+    onRefuse: props.onRefuse,
+    onPinClick: props.onPinClick,
+    onCutawayClick: props.onCutawayClick,
+  });
+
+  useEffect(() => {
+    optsRef.current = {
+      onPlotChange: props.onPlotChange,
+      onRefuse: props.onRefuse,
+      onPinClick: props.onPinClick,
+      onCutawayClick: props.onCutawayClick,
+    };
+  });
+
+  useEffect(() => {
+    const host = hostRef.current;
+    if (!host) return;
+    const viewer = createViewer(host, {
+      onPlotChange: (ring, o) => optsRef.current.onPlotChange(ring, o),
+      onRefuse: (msg) => optsRef.current.onRefuse(msg),
+      onPinClick: (ruleId) => optsRef.current.onPinClick?.(ruleId),
+      onCutawayClick: (ruleId) => optsRef.current.onCutawayClick?.(ruleId),
+    });
+    viewerRef.current = viewer;
+    return () => {
+      viewerRef.current = null;
+      viewer.dispose();
+    };
+  }, []);
+
+  const buildings = props.buildings ?? NO_BUILDINGS;
+  const roads = props.roads ?? NO_ROADS;
+  const checks = props.checks ?? NO_CHECKS;
+  const roadEdges = props.roadEdgeIndices ?? NO_EDGES;
+  const editable = props.editable ?? true;
+  const camera = props.camera ?? 'perspective';
+  const sunTime = props.sun instanceof Date ? props.sun.getTime() : new Date(props.sun).getTime();
+
+  useEffect(() => {
+    viewerRef.current?.setContext(buildings, roads);
+  }, [buildings, roads]);
+
+  useEffect(() => {
+    viewerRef.current?.setPlot(props.plot, roadEdges);
+  }, [props.plot, roadEdges]);
+
+  useEffect(() => {
+    viewerRef.current?.setResult(props.result, checks);
+  }, [props.result, checks]);
+
+  useEffect(() => {
+    viewerRef.current?.setView({
+      mode: props.mode,
+      regime: props.regime,
+      selectedConcept: props.selectedConcept,
+      focusRule: props.focusRule,
+      editable,
+    });
+  }, [props.mode, props.regime, props.selectedConcept, props.focusRule, editable]);
+
+  useEffect(() => {
+    viewerRef.current?.setSun(new Date(sunTime));
+  }, [sunTime]);
+
+  useEffect(() => {
+    viewerRef.current?.setCamera(camera);
+  }, [camera]);
+
+  return (
+    <div
+      ref={hostRef}
+      className={props.className}
+      style={{ position: 'relative', width: '100%', height: '100%', ...props.style }}
+    />
+  );
+}

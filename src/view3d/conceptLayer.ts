@@ -1,0 +1,164 @@
+/**
+ * Concept massings: solid white selected scheme with ink edges + a line at
+ * every floor, ghosted alternatives, flat site elements, and the brick-red
+ * failure pins from the checker.
+ */
+import * as THREE from 'three';
+import type { CheckResult, Concept, ConceptKind, EngineResult, Prism } from '../contracts/engine';
+import type { RuleId } from '../contracts/rules';
+import type { Focus } from './frame';
+import { extrudeRing, floorLineSegments, lineSegmentsGeometry, multiPolygonContourSegments, planarGeometry } from './geometry';
+import type { ViewMaterials } from './materials';
+
+export interface PinLabel {
+  ruleId: RuleId;
+  text: string;
+  position: THREE.Vector3;
+}
+
+export class ConceptLayer {
+  readonly group = new THREE.Group();
+  pinMeshes: THREE.Mesh[] = [];
+  pinLabels: PinLabel[] = [];
+
+  constructor() {
+    this.group.name = 'concepts';
+  }
+
+  clear(): void {
+    this.group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+    });
+    this.group.clear();
+    this.pinMeshes = [];
+    this.pinLabels = [];
+  }
+
+  setVisible(visible: boolean): void {
+    this.group.visible = visible;
+  }
+
+  rebuild(
+    result: EngineResult | null,
+    checks: CheckResult[],
+    selected: ConceptKind | null,
+    focus: Focus,
+    materials: ViewMaterials,
+  ): void {
+    this.clear();
+    const concepts = result?.concepts ?? [];
+    if (concepts.length === 0) return;
+
+    // Ghosted alternatives first (behind the selected scheme).
+    for (const c of concepts) {
+      if (!c.design) continue;
+      if (c.id === selected) continue;
+      this.addDesign(c, focus, materials, true);
+    }
+
+    const chosen = selected ? concepts.find((c) => c.id === selected && c.design) ?? null : null;
+    if (chosen) {
+      this.addSite(chosen, focus, materials);
+      this.addDesign(chosen, focus, materials, false);
+      this.addPins(checks.find((c) => c.conceptId === chosen.id) ?? null, focus, materials);
+    }
+  }
+
+  private addSite(concept: Concept, focus: Focus, materials: ViewMaterials): void {
+    if (!concept.design) return;
+    for (const el of concept.design.site) {
+      const g = planarGeometry([el.area], focus, 0.055);
+      if (!g) continue;
+      const mat = materials.site[el.kind] ?? materials.site.paved;
+      const mesh = new THREE.Mesh(g, mat);
+      mesh.receiveShadow = true;
+      mesh.renderOrder = 3;
+      this.group.add(mesh);
+
+      const outline = multiPolygonContourSegments([el.area], focus, 0.058);
+      const lineGeo = lineSegmentsGeometry(outline);
+      if (lineGeo) {
+        const lines = new THREE.LineSegments(lineGeo, materials.plotHairline);
+        lines.renderOrder = 4;
+        this.group.add(lines);
+      }
+    }
+  }
+
+  private addDesign(concept: Concept, focus: Focus, materials: ViewMaterials, ghost: boolean): void {
+    if (!concept.design) return;
+    const bodyMat = ghost ? materials.conceptGhost : materials.concept;
+    const floorPairs: Array<[THREE.Vector3, THREE.Vector3]> = [];
+
+    for (const building of concept.design.buildings) {
+      for (const prism of building.prisms) {
+        this.addPrism(prism, focus, materials, ghost, bodyMat);
+        if (!ghost) {
+          floorPairs.push(...floorLineSegments(prism.footprint.outer, focus, prism.z0, prism.z1, prism.floors, prism.footprint.holes));
+        }
+      }
+    }
+
+    if (!ghost && floorPairs.length > 0) {
+      const g = lineSegmentsGeometry(floorPairs);
+      if (g) {
+        const lines = new THREE.LineSegments(g, materials.conceptFloor);
+        lines.renderOrder = 6;
+        this.group.add(lines);
+      }
+    }
+  }
+
+  private addPrism(
+    prism: Prism,
+    focus: Focus,
+    materials: ViewMaterials,
+    ghost: boolean,
+    bodyMat: THREE.Material,
+  ): void {
+    const z0 = prism.z0;
+    const z1 = prism.z1;
+    if (!(z1 > z0)) return;
+    const g = extrudeRing(prism.footprint.outer, focus, z0, z1, prism.footprint.holes);
+    if (!g) return;
+    g.computeBoundingSphere();
+    const useMat = ghost ? bodyMat : prism.use === 'parking' ? materials.conceptParking : materials.concept;
+    const mesh = new THREE.Mesh(g, useMat);
+    mesh.castShadow = !ghost;
+    mesh.receiveShadow = !ghost;
+    mesh.renderOrder = ghost ? 2 : 5;
+    this.group.add(mesh);
+
+    const edges = new THREE.EdgesGeometry(g, 30);
+    const lines = new THREE.LineSegments(edges, ghost ? materials.cardEdge : materials.conceptEdge);
+    lines.renderOrder = ghost ? 3 : 7;
+    this.group.add(lines);
+  }
+
+  private addPins(check: CheckResult | null, focus: Focus, materials: ViewMaterials): void {
+    if (!check) return;
+    for (const row of check.rows) {
+      if (row.status !== 'fail') continue;
+      for (const [wx, wy, wz] of row.pins) {
+        const mesh = new THREE.Mesh(new THREE.ConeGeometry(0.42, 1.5, 10), materials.pin);
+        mesh.position.set(wx - focus.x, wz + 0.8, -(wy - focus.y));
+        mesh.userData.ruleId = row.ruleId;
+        mesh.renderOrder = 20;
+        mesh.name = 'failure-pin';
+        this.pinMeshes.push(mesh);
+        this.group.add(mesh);
+        this.pinLabels.push({
+          ruleId: row.ruleId,
+          text: `✗ ${row.text}`,
+          position: new THREE.Vector3(wx - focus.x, wz + 2.3, -(wy - focus.y)),
+        });
+      }
+    }
+  }
+
+  dispose(): void {
+    this.clear();
+    this.group.removeFromParent();
+  }
+}
