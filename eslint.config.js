@@ -24,7 +24,7 @@ export default tseslint.config(
       'no-restricted-imports': ['error', {
         patterns: [
           { group: ['**/engine', '**/engine/**', '*/engine/*'], message: 'src/checker must not import src/engine (independent verifier).' },
-          { group: ['clipper2-js', 'clipper2-js/*'], message: 'src/checker must not use Clipper2 (independent float geometry).' },
+          { group: ['clipper2-js', 'clipper2-js/*', '@countertype/clipper2-ts', '@countertype/clipper2-ts/*', '**/kernel'], message: 'src/checker must not use Clipper2 (independent float geometry).' },
         ],
       }],
     },

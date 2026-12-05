@@ -13,11 +13,13 @@ import {
   EndType,
   FillRule,
   JoinType,
-  Paths64,
   PolyTree64,
   type Path64,
+  type Paths64,
   type PolyPath64,
-} from 'clipper2-js';
+} from '@countertype/clipper2-ts';
+
+const newPaths = (): Paths64 => [] as unknown as Paths64;
 import type { MultiPolygon, Polygon, Polyline, Ring, Vec2 } from '../contracts/geometry';
 
 export const SCALE = 1000; // mm
@@ -53,7 +55,7 @@ export class Frame {
 
   /** MultiPolygon → Paths64 (outer CCW, holes CW; NonZero semantics). */
   paths(mp: MultiPolygon): P64 {
-    const out = new Paths64();
+    const out = newPaths();
     for (const p of mp) {
       out.push(orient(this.ring(p.outer), true));
       for (const h of p.holes) out.push(orient(this.ring(h), false));
@@ -66,7 +68,7 @@ export class Frame {
   }
 
   ringPaths(r: Ring): P64 {
-    const out = new Paths64();
+    const out = newPaths();
     out.push(orient(this.ring(r), true));
     return out;
   }
@@ -79,9 +81,9 @@ export class Frame {
   multi(paths: P64): MultiPolygon {
     if (paths.length === 0) return [];
     const c = new Clipper64();
-    c.addSubjectPaths(paths);
+    c.addSubject(paths);
     const tree = new PolyTree64();
-    c.executePolyTree(ClipType.Union, FillRule.NonZero, tree);
+    c.execute(ClipType.Union, FillRule.NonZero, tree);
     const out: MultiPolygon = [];
     const walk = (node: PolyPath64) => {
       for (let i = 0; i < node.count; i++) {
@@ -113,36 +115,36 @@ export function orient(p: Path64, ccw: boolean): Path64 {
 
 function exec(ct: ClipType, a: P64, b: P64): P64 {
   const c = new Clipper64();
-  c.addSubjectPaths(a);
-  if (b.length) c.addClipPaths(b);
-  const out = new Paths64();
+  c.addSubject(a);
+  if (b.length) c.addClip(b);
+  const out = newPaths();
   c.execute(ct, FillRule.NonZero, out);
   return out;
 }
 
-export const union = (a: P64, b: P64 = new Paths64()): P64 => exec(ClipType.Union, a, b);
-export const intersect = (a: P64, b: P64): P64 => (a.length && b.length ? exec(ClipType.Intersection, a, b) : new Paths64());
-export const difference = (a: P64, b: P64): P64 => (!a.length ? new Paths64() : !b.length ? a : exec(ClipType.Difference, a, b));
+export const union = (a: P64, b: P64 = newPaths()): P64 => exec(ClipType.Union, a, b);
+export const intersect = (a: P64, b: P64): P64 => (a.length && b.length ? exec(ClipType.Intersection, a, b) : newPaths());
+export const difference = (a: P64, b: P64): P64 => (!a.length ? newPaths() : !b.length ? a : exec(ClipType.Difference, a, b));
 
 /** Offset closed polygons by delta metres (negative = inset). Miter joins keep corners square. */
 export function offset(paths: P64, deltaM: number, join: JoinType = JoinType.Miter): P64 {
-  if (!paths.length) return new Paths64();
+  if (!paths.length) return newPaths();
   if (deltaM === 0) return paths;
   const co = new ClipperOffset(4, 20);
   co.addPaths(paths, join, EndType.Polygon);
-  const out = new Paths64();
+  const out = newPaths();
   co.execute(deltaM * SCALE, out);
   return out;
 }
 
 /** Buffer open polylines by radius metres (round caps/joins: exact distance field). */
 export function bufferLines(lines: Path64[], radiusM: number, cap: EndType = EndType.Round): P64 {
-  if (!lines.length || radiusM <= 0) return new Paths64();
+  if (!lines.length || radiusM <= 0) return newPaths();
   const co = new ClipperOffset(4, 0.02 * SCALE);
-  const ps = new Paths64();
+  const ps = newPaths();
   for (const l of lines) if (l.length >= 2) ps.push(l);
   co.addPaths(ps, JoinType.Round, cap);
-  const out = new Paths64();
+  const out = newPaths();
   co.execute(radiusM * SCALE, out);
   return out;
 }
@@ -160,10 +162,12 @@ export function opening(paths: P64, widthM: number): P64 {
 
 /** Remove specks below minAreaM2 (numerical slivers). */
 export function clean(paths: P64, minAreaM2 = 0.05): P64 {
-  const out = new Paths64();
+  const out = newPaths();
   const t = minAreaM2 * SCALE * SCALE;
   for (const p of paths) if (Math.abs(Clipper.area(p)) >= t) out.push(p);
   return out;
 }
 
-export { JoinType, EndType, Paths64 };
+export { JoinType, EndType };
+export type { Paths64 };
+export { newPaths };

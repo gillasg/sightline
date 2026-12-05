@@ -77,7 +77,7 @@ Allowed (ROW 11 ≥ 10, frontage 50 ≥ 12, continuity yes).
 
 - 6 m clearance: `u ∈ [6,44]`, `v ∈ [6,49]` → 38 × 43 = **1,634.00 m²** per floor.
 - Height plane cut at floor top `z`: `v ≥ z/2 − 11`. Binding once `z/2 − 11 > 6`, i.e. **z > 34 m**.
-  - Floor top 35.7 m (floor 13: 3.6 + 12 × 2.7): `v ≥ 6.85` → 38 × (49 − 6.85) = **1,601.70 m²**.
+  - Floor top 36.0 m (floor 13: 3.6 + 12 × 2.7): `v ≥ 7.0` → 38 × (49 − 7.0) = **1,596.00 m²**.
   - Floor top 49.5 m (floor 18): `v ≥ 13.75` → 38 × 35.25 = **1,339.50 m²**.
 - Fire-road + permeable balance (#36, provided reading), centred rectangle
   shrunk uniformly by `t` from 38 × 43 with a 6 m paved ring around it:
