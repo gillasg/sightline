@@ -1,0 +1,1537 @@
+#!/usr/bin/env python3
+"""Bake Sightline's static site-data pack from BMA CPUD open GIS layers.
+
+Outputs (all under public/data/):
+  manifest.json, zones.json, roads.json, special-areas.json, stations.json,
+  presets.json and tiles/{ix}_{iy}.json for the 250 m grid covering
+  Y.10 plus a 300 m buffer.
+
+Coordinate frame: WORLD metres, x = UTM47N E - 668000, y = UTM47N N - 1520800.
+All baked coordinates are rounded to 0.1 m.  Geometry is storefront-simple GeoJSON
+(no CRS object) so the browser loader stays tiny.
+
+Run:  python3 data-bake/bake.py [--osm] [--refresh]
+      --osm      attempt OSM Overpass gap-fill (skipped and noted on failure)
+      --refresh  ignore data-bake/cache and re-query the live CPUD services
+"""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import json
+import math
+import re
+import sys
+import time
+import urllib.parse
+import urllib.request
+from collections import defaultdict
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CACHE = Path(__file__).resolve().parent / "cache"
+CACHED_GIS = ROOT / "research" / "sources" / "gis" / "cpud"
+OUT = ROOT / "public" / "data"
+TILES = OUT / "tiles"
+
+ORIGIN_E = 668000.0
+ORIGIN_N = 1520800.0
+TILE_SIZE = 250.0
+BUFFER = 300.0
+
+CPUD = "https://cpudgiapp.bangkok.go.th/arcgis/rest/services"
+OSM_MIRROR = "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+
+UA = "Sightline-bake/1.0 (static site data)"
+
+# ---------------------------------------------------------------------------
+# UTM 47N (Krüger series, identical maths to src/contracts/frame.ts)
+# ---------------------------------------------------------------------------
+
+_a = 6378137.0
+_f = 1.0 / 298.257223563
+_k0 = 0.9996
+_n = _f / (2.0 - _f)
+_A = (_a / (1.0 + _n)) * (1.0 + _n * _n / 4.0 + _n**4 / 64.0)
+_alpha = [
+    _n / 2.0 - (2.0 / 3.0) * _n * _n + (5.0 / 16.0) * _n**3,
+    (13.0 / 48.0) * _n * _n - (3.0 / 5.0) * _n**3,
+    (61.0 / 240.0) * _n**3,
+]
+_lon0 = math.radians((47 - 1) * 6 - 180 + 3)
+_E0 = 500000.0
+
+
+def lonlat_to_utm(lon: float, lat: float) -> tuple[float, float]:
+    phi = math.radians(lat)
+    lam = math.radians(lon) - _lon0
+    e2n = (2.0 * math.sqrt(_n)) / (1.0 + _n)
+    t = math.sinh(math.atanh(math.sin(phi)) - e2n * math.atanh(e2n * math.sin(phi)))
+    xi = math.atan2(t, math.cos(lam))
+    eta = math.atanh(math.sin(lam) / math.sqrt(1.0 + t * t))
+    E = eta
+    N = xi
+    for j in (1, 2, 3):
+        E += _alpha[j - 1] * math.cos(2 * j * xi) * math.sinh(2 * j * eta)
+        N += _alpha[j - 1] * math.sin(2 * j * xi) * math.cosh(2 * j * eta)
+    return _E0 + _k0 * _A * E, _k0 * _A * N
+
+
+def world(lon: float, lat: float) -> tuple[float, float]:
+    E, N = lonlat_to_utm(lon, lat)
+    return E - ORIGIN_E, N - ORIGIN_N
+
+
+# ---------------------------------------------------------------------------
+# Small geometry helpers (float, metres)
+# ---------------------------------------------------------------------------
+
+
+def r1(v: float) -> float:
+    v = round(v, 1)
+    return 0.0 if v == 0 else v
+
+
+def ring_area(ring: list[tuple[float, float]]) -> float:
+    s = 0.0
+    n = len(ring)
+    for i in range(n):
+        x1, y1 = ring[i]
+        x2, y2 = ring[(i + 1) % n]
+        s += x1 * y2 - x2 * y1
+    return s / 2.0
+
+
+def ensure_ccw(ring: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    return ring if ring_area(ring) >= 0 else list(reversed(ring))
+
+
+def ensure_cw(ring: list[tuple[float, float]]) -> list[tuple[float, float]]:
+    return ring if ring_area(ring) <= 0 else list(reversed(ring))
+
+
+def clean_ring(ring: list[tuple[float, float]], ccw: bool = True) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    for x, y in ring:
+        p = (r1(x), r1(y))
+        if not out or p != out[-1]:
+            out.append(p)
+    while len(out) > 1 and out[0] == out[-1]:
+        out.pop()
+    if len(out) < 3:
+        return []
+    if abs(ring_area(out)) < 0.5:
+        return []
+    return ensure_ccw(out) if ccw else ensure_cw(out)
+
+
+def point_in_ring(x: float, y: float, ring: list[tuple[float, float]]) -> bool:
+    c = False
+    n = len(ring)
+    for i in range(n):
+        ax, ay = ring[i]
+        bx, by = ring[(i + 1) % n]
+        if (ay > y) != (by > y):
+            xx = (bx - ax) * (y - ay) / (by - ay) + ax
+            if x < xx:
+                c = not c
+    return c
+
+
+def point_in_poly(x: float, y: float, poly: dict) -> bool:
+    if not point_in_ring(x, y, poly["outer"]):
+        return False
+    for hole in poly.get("holes", []):
+        if point_in_ring(x, y, hole):
+            return False
+    return True
+
+
+def dist_pt_seg(px, py, ax, ay, bx, by):
+    dx, dy = bx - ax, by - ay
+    L = dx * dx + dy * dy
+    if L == 0:
+        return math.hypot(px - ax, py - ay)
+    t = max(0.0, min(1.0, ((px - ax) * dx + (py - ay) * dy) / L))
+    return math.hypot(px - (ax + t * dx), py - (ay + t * dy))
+
+
+def orient(a, b, c):
+    return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+
+
+def seg_seg_dist(a, b, c, d) -> float:
+    d1, d2 = orient(c, d, a), orient(c, d, b)
+    d3, d4 = orient(a, b, c), orient(a, b, d)
+    if ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0)):
+        return 0.0
+    return min(
+        dist_pt_seg(a[0], a[1], c[0], c[1], d[0], d[1]),
+        dist_pt_seg(b[0], b[1], c[0], c[1], d[0], d[1]),
+        dist_pt_seg(c[0], c[1], a[0], a[1], b[0], b[1]),
+        dist_pt_seg(d[0], d[1], a[0], a[1], b[0], b[1]),
+    )
+
+
+def dist_ring_ring(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> float:
+    best = float("inf")
+    for i in range(len(a)):
+        p, q = a[i], a[(i + 1) % len(a)]
+        for j in range(len(b)):
+            r, s = b[j], b[(j + 1) % len(b)]
+            best = min(best, seg_seg_dist(p, q, r, s))
+            if best == 0:
+                return 0.0
+    return best
+
+
+def bbox_of(ring):
+    xs = [p[0] for p in ring]
+    ys = [p[1] for p in ring]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def ring_centroid(ring):
+    a = ring_area(ring)
+    if abs(a) < 1e-9:
+        return (sum(p[0] for p in ring) / len(ring), sum(p[1] for p in ring) / len(ring))
+    cx = cy = 0.0
+    n = len(ring)
+    for i in range(n):
+        x1, y1 = ring[i]
+        x2, y2 = ring[(i + 1) % n]
+        cr = x1 * y2 - x2 * y1
+        cx += (x1 + x2) * cr
+        cy += (y1 + y2) * cr
+    return cx / (6 * a), cy / (6 * a)
+
+
+def clip_ring_to_rect(ring, xmin, ymin, xmax, ymax):
+    """Sutherland–Hodgman clip of one ring against an axis-aligned tile."""
+    def clip(points, inside, intersect):
+        out = []
+        if not points:
+            return out
+        prev = points[-1]
+        prev_in = inside(prev)
+        for cur in points:
+            cur_in = inside(cur)
+            if cur_in:
+                if not prev_in:
+                    out.append(intersect(prev, cur))
+                out.append(cur)
+            elif prev_in:
+                out.append(intersect(prev, cur))
+            prev, prev_in = cur, cur_in
+        return out
+
+    def ix_vert(a, b, x):
+        t = (x - a[0]) / (b[0] - a[0])
+        return (x, a[1] + t * (b[1] - a[1]))
+
+    def ix_horz(a, b, y):
+        t = (y - a[1]) / (b[1] - a[1])
+        return (a[0] + t * (b[0] - a[0]), y)
+
+    pts = list(ring)
+    for inside, inter in (
+        (lambda p: p[0] >= xmin, lambda a, b: ix_vert(a, b, xmin)),
+        (lambda p: p[0] <= xmax, lambda a, b: ix_vert(a, b, xmax)),
+        (lambda p: p[1] >= ymin, lambda a, b: ix_horz(a, b, ymin)),
+        (lambda p: p[1] <= ymax, lambda a, b: ix_horz(a, b, ymax)),
+    ):
+        pts = clip(pts, inside, inter)
+        if not pts:
+            return []
+    return pts
+
+
+# ---------------------------------------------------------------------------
+# HTTP
+# ---------------------------------------------------------------------------
+
+
+def http_json(url: str, data: bytes | None = None, timeout: int = 120):
+    req = urllib.request.Request(url, data=data, headers={"User-Agent": UA})
+    if data is not None:
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read()
+    return json.loads(raw.decode("utf-8"))
+
+
+def arcgis_query(service: str, layer: int, bbox, out_fields="*", page=1000, where="1=1"):
+    """Query one ArcGIS layer for an envelope, returning a GeoJSON FeatureCollection.
+
+    Paging uses resultOffset.  Duplicate rows (the CPUD server is known to
+    return them) are removed by the caller.
+    """
+    xmin, ymin, xmax, ymax = bbox
+    # `bbox` is WORLD metres; query in UTM 47N so no inverse projection is needed.
+    xmin, ymin, xmax, ymax = xmin + ORIGIN_E, ymin + ORIGIN_N, xmax + ORIGIN_E, ymax + ORIGIN_N
+    base = f"{CPUD}/{service}/{layer}/query"
+    features = []
+    offset = 0
+    while True:
+        params = {
+            "where": where,
+            "geometry": f"{xmin:.3f},{ymin:.3f},{xmax:.3f},{ymax:.3f}",
+            "geometryType": "esriGeometryEnvelope",
+            "inSR": "32647",
+            "spatialRel": "esriSpatialRelIntersects",
+            "outFields": out_fields,
+            "outSR": "4326",
+            "returnGeometry": "true",
+            "f": "geojson",
+            "resultOffset": str(offset),
+            "resultRecordCount": str(page),
+        }
+        url = base + "?" + urllib.parse.urlencode(params)
+        obj = http_json(url, timeout=180)
+        if "error" in obj:
+            raise RuntimeError(f"CPUD error {service}/{layer}: {obj['error']}")
+        got = obj.get("features", [])
+        features.extend(got)
+        if len(got) < page:
+            break
+        offset += page
+        if offset > 2_000_000:
+            raise RuntimeError("runaway paging")
+    return {"type": "FeatureCollection", "features": features}
+
+
+def cached_layer(name: str, fetch, refresh: bool = False):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    path = CACHE / f"{name}.json"
+    if path.exists() and not refresh:
+        with path.open("r", encoding="utf-8") as fh:
+            return json.load(fh)
+    obj = fetch()
+    with path.open("w", encoding="utf-8") as fh:
+        json.dump(obj, fh, ensure_ascii=False)
+    return obj
+
+
+# ---------------------------------------------------------------------------
+# GeoJSON → WORLD polygons / lines
+# ---------------------------------------------------------------------------
+
+
+def geom_polygons(geom) -> list[list[list[tuple[float, float]]]]:
+    """Return one list of rings (outer first) per polygon part, in WORLD metres."""
+    if not geom:
+        return []
+    t = geom.get("type")
+    coords = geom.get("coordinates")
+    parts = []
+    if t == "Polygon":
+        parts = [coords]
+    elif t == "MultiPolygon":
+        parts = coords
+    else:
+        return []
+    out = []
+    for part in parts:
+        rings = []
+        for idx, ring in enumerate(part):
+            w = [world(c[0], c[1]) for c in ring if len(c) >= 2]
+            if idx == 0:
+                w = clean_ring(w, ccw=True)
+            else:
+                w = clean_ring(w, ccw=False)
+            if w:
+                rings.append(w)
+        if rings:
+            out.append(rings)
+    return out
+
+
+def geom_lines(geom) -> list[list[tuple[float, float]]]:
+    if not geom:
+        return []
+    t = geom.get("type")
+    coords = geom.get("coordinates")
+    if t == "LineString":
+        lines = [coords]
+    elif t == "MultiLineString":
+        lines = coords
+    else:
+        return []
+    out = []
+    for line in lines:
+        w = [(r1(x), r1(y)) for x, y in (world(c[0], c[1]) for c in line)]
+        clean = []
+        for p in w:
+            if not clean or p != clean[-1]:
+                clean.append(p)
+        if len(clean) >= 2:
+            out.append(clean)
+    return out
+
+
+def geom_points(geom) -> list[tuple[float, float]]:
+    if not geom:
+        return []
+    t = geom.get("type")
+    coords = geom.get("coordinates")
+    if t == "Point":
+        return [world(coords[0], coords[1])]
+    if t == "MultiPoint":
+        return [world(c[0], c[1]) for c in coords]
+    return []
+
+
+# ---------------------------------------------------------------------------
+# Sources
+# ---------------------------------------------------------------------------
+
+
+def load_zones():
+    src = CACHED_GIS / "y10_zones_2556.geojson"
+    with src.open("r", encoding="utf-8") as fh:
+        fj = json.load(fh)
+    zones = []
+    thai_digits = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
+    for feat in fj["features"]:
+        props = feat.get("properties") or {}
+        sub = str(props.get("LUP_SUBZON", ""))
+        m = re.search(r"ย\.(\d+)-(\d+)", sub.translate(thai_digits))
+        if not m:
+            continue
+        num = int(m.group(2))
+        if not (1 <= num <= 13):
+            continue
+        parts = geom_polygons(feat.get("geometry"))
+        if not parts:
+            continue
+        rings = parts[0]
+        zones.append(
+            {
+                "zoneId": f"Y10-{num}",
+                "nameTh": f"ย.10-{num}",
+                "polygon": {"outer": [[x, y] for x, y in rings[0]], "holes": [[[x, y] for x, y in h] for h in rings[1:]]},
+            }
+        )
+    zones.sort(key=lambda z: int(z["zoneId"].split("-")[1]))
+    assert len(zones) == 13, f"expected 13 Y.10 sub-zones, got {len(zones)}"
+    return zones
+
+
+def zone_bbox(z: dict):
+    return bbox_of([(x, y) for x, y in z["polygon"]["outer"]])
+
+
+def tile_maybe_within(z: dict, ix: int, iy: int) -> bool:
+    xmin, ymin = ix * TILE_SIZE, iy * TILE_SIZE
+    xmax, ymax = xmin + TILE_SIZE, ymin + TILE_SIZE
+    outer = [(x, y) for x, y in z["polygon"]["outer"]]
+    # quick bbox reject
+    zx0, zy0, zx1, zy1 = bbox_of(outer)
+    if zx0 - BUFFER > xmax or zx1 + BUFFER < xmin or zy0 - BUFFER > ymax or zy1 + BUFFER < ymin:
+        return False
+    # tile corners inside polygon / polygon vertices inside tile
+    for p in ((xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax)):
+        if point_in_poly(p[0], p[1], z["polygon"]):
+            return True
+    for p in outer:
+        if xmin <= p[0] <= xmax and ymin <= p[1] <= ymax:
+            return True
+    rect = [(xmin, ymin), (xmax, ymin), (xmax, ymax), (xmin, ymax)]
+    for i in range(len(rect)):
+        a, b = rect[i], rect[(i + 1) % 4]
+        for j in range(len(outer)):
+            c, d = outer[j], outer[(j + 1) % len(outer)]
+            if orient(a, b, c) * orient(a, b, d) < 0 and orient(c, d, a) * orient(c, d, b) < 0:
+                return True
+    # buffer distance
+    if dist_ring_ring(rect, outer) <= BUFFER:
+        return True
+    return False
+
+
+def build_tiles(zones):
+    tiles = set()
+    for z in zones:
+        x0, y0, x1, y1 = zone_bbox(z)
+        for ix in range(math.floor((x0 - BUFFER) / TILE_SIZE), math.floor((x1 + BUFFER) / TILE_SIZE) + 1):
+            for iy in range(math.floor((y0 - BUFFER) / TILE_SIZE), math.floor((y1 + BUFFER) / TILE_SIZE) + 1):
+                if tile_maybe_within(z, ix, iy):
+                    tiles.add((ix, iy))
+    if not tiles:
+        raise RuntimeError("no tiles selected")
+    return tiles
+
+
+def tile_components(tiles):
+    """Connected components of the 4-neighbour tile graph."""
+    remaining = set(tiles)
+    comps = []
+    while remaining:
+        seed = next(iter(remaining))
+        stack = [seed]
+        remaining.discard(seed)
+        comp = [seed]
+        while stack:
+            ix, iy = stack.pop()
+            for nb in ((ix + 1, iy), (ix - 1, iy), (ix, iy + 1), (ix, iy - 1)):
+                if nb in remaining:
+                    remaining.discard(nb)
+                    stack.append(nb)
+                    comp.append(nb)
+        xs = [p[0] for p in comp]
+        ys = [p[1] for p in comp]
+        comps.append(
+            (
+                min(xs) * TILE_SIZE,
+                min(ys) * TILE_SIZE,
+                (max(xs) + 1) * TILE_SIZE,
+                (max(ys) + 1) * TILE_SIZE,
+            )
+        )
+    return comps
+
+
+def zone_dist_to_road(ring, zone_ring):
+    return dist_ring_ring(ring, zone_ring)
+
+
+# ---------------------------------------------------------------------------
+# Road names
+# ---------------------------------------------------------------------------
+
+THAI_DIGITS = str.maketrans("๐๑๒๓๔๕๖๗๘๙", "0123456789")
+
+ROAD_WORDS = [
+    ("ซอยสุขุมวิท", "Sukhumvit Soi"),
+    ("ถนนสุขุมวิท", "Sukhumvit Road"),
+    ("สุขุมวิท", "Sukhumvit"),
+    ("ซอยสายน้ำทิพย์", "Soi Sai Nam Thip"),
+    ("สายน้ำทิพย์", "Sai Nam Thip"),
+    ("ซอยอารีย์", "Soi Ari"),
+    ("อารีย์", "Ari"),
+    ("ถนนพระรามที่ 4", "Rama IV Road"),
+    ("ถนนพระราม 4", "Rama IV Road"),
+    ("พระรามที่ 4", "Rama IV"),
+    ("พระราม 4", "Rama IV"),
+    ("ถนนเพชรบุรี", "Phetchaburi Road"),
+    ("เพชรบุรี", "Phetchaburi"),
+    ("ถนนรัชดาภิเษก", "Ratchadaphisek Road"),
+    ("รัชดาภิเษก", "Ratchadaphisek"),
+    ("ถนนสาทร", "Sathon Road"),
+    ("สาทร", "Sathon"),
+    ("ถนนสีลม", "Silom Road"),
+    ("สีลม", "Silom"),
+    ("ถนนวิทยุ", "Witthayu Road"),
+    ("วิทยุ", "Witthayu"),
+    ("ถนนเอกมัย", "Ekkamai Road"),
+    ("เอกมัย", "Ekkamai"),
+    ("ถนนทองหล่อ", "Thong Lo Road"),
+    ("ทองหล่อ", "Thong Lo"),
+    ("ถนนอโศก", "Asok Road"),
+    ("อโศก", "Asok"),
+    ("ถนนนานา", "Nana Road"),
+    ("นานา", "Nana"),
+    ("ถนนอ่อนนุช", "On Nut Road"),
+    ("อ่อนนุช", "On Nut"),
+    ("ถนนบางนา", "Bang Na Road"),
+    ("บางนา", "Bang Na"),
+    ("ถนนดินสอ", "Dinso Road"),
+    ("ดินสอ", "Dinso"),
+    ("ถนนราชดำเนิน", "Ratchadamnoen Road"),
+    ("ราชดำเนิน", "Ratchadamnoen"),
+    ("ถนนเจริญราษฎร์", "Charoen Rat Road"),
+    ("เจริญราษฎร์", "Charoen Rat"),
+    ("ถนนจรัญสนิทวงศ์", "Charansanitwong Road"),
+    ("จรัญสนิทวงศ์", "Charansanitwong"),
+    ("ถนนลาดพร้าว", "Lat Phrao Road"),
+    ("ลาดพร้าว", "Lat Phrao"),
+    ("ถนนพหลโยธิน", "Phahonyothin Road"),
+    ("พหลโยธิน", "Phahonyothin"),
+    ("ถนนวิภาวดี", "Vibhavadi Road"),
+    ("วิภาวดี", "Vibhavadi"),
+    ("ถนนรามอินทรา", "Ram Inthra Road"),
+    ("รามอินทรา", "Ram Inthra"),
+    ("ถนนศรีนครินทร์", "Srinagarindra Road"),
+    ("ศรีนครินทร์", "Srinagarindra"),
+    ("ถนนเทพารักษ์", "Thepharak Road"),
+    ("เทพารักษ์", "Thepharak"),
+    ("ถนนสุขสวัสดิ์", "Suksawat Road"),
+    ("สุขสวัสดิ์", "Suksawat"),
+    ("ถนนบางขุนเทียน", "Bang Khun Thian Road"),
+    ("บางขุนเทียน", "Bang Khun Thian"),
+    ("ถนนบางบอน", "Bang Bon Road"),
+    ("บางบอน", "Bang Bon"),
+    ("ถนนหนองแขม", "Nong Khaem Road"),
+    ("หนองแขม", "Nong Khaem"),
+    ("ถนนท่าข้าม", "Tha Kham Road"),
+    ("ท่าข้าม", "Tha Kham"),
+    ("ถนนบางแค", "Bang Khae Road"),
+    ("บางแค", "Bang Khae"),
+    ("ถนนภาษีเจริญ", "Phasi Charoen Road"),
+    ("ภาษีเจริญ", "Phasi Charoen"),
+    ("ถนนจอมทอง", "Chom Thong Road"),
+    ("จอมทอง", "Chom Thong"),
+    ("ถนนราษฎร์บูรณะ", "Rat Burana Road"),
+    ("ราษฎร์บูรณะ", "Rat Burana"),
+    ("ถนนทุ่งครุ", "Thung Khru Road"),
+    ("ทุ่งครุ", "Thung Khru"),
+    ("ถนนยานนาวา", "Yan Nawa Road"),
+    ("ยานนาวา", "Yan Nawa"),
+    ("ถนนบางคอแหลม", "Bang Kho Laem Road"),
+    ("บางคอแหลม", "Bang Kho Laem"),
+    ("ถนนพระรามที่ 3", "Rama III Road"),
+    ("พระรามที่ 3", "Rama III"),
+    ("ถนนพระรามที่ 2", "Rama II Road"),
+    ("พระรามที่ 2", "Rama II"),
+    ("ถนนพระราม 9", "Rama IX Road"),
+    ("พระราม 9", "Rama IX"),
+    ("ถนนเพลินจิต", "Ploenchit Road"),
+    ("เพลินจิต", "Ploenchit"),
+    ("ถนนชิดลม", "Chit Lom Road"),
+    ("ชิดลม", "Chit Lom"),
+    ("ถนนพญาไท", "Phaya Thai Road"),
+    ("พญาไท", "Phaya Thai"),
+    ("ถนนราชเทวี", "Ratchathewi Road"),
+    ("ราชเทวี", "Ratchathewi"),
+    ("ถนนดินแดง", "Din Daeng Road"),
+    ("ดินแดง", "Din Daeng"),
+    ("ถนนห้วยขวาง", "Huai Khwang Road"),
+    ("ห้วยขวาง", "Huai Khwang"),
+    ("ถนนพระรามที่ 6", "Rama VI Road"),
+    ("ถนนอังรีดูนังต์", "Henri Dunant Road"),
+    ("อังรีดูนังต์", "Henri Dunant"),
+    ("ถนนวิทยุ", "Witthayu Road"),
+    ("ถนนสาธร", "Sathon Road"),
+    ("ถนนนราธิวาส", "Narathiwat Road"),
+    ("นราธิวาส", "Narathiwat"),
+    ("ถนนสุนทรโกษา", "Sunthon Kosa Road"),
+    ("สุนทรโกษา", "Sunthon Kosa"),
+    ("ถนนรัชดาภิเษก", "Ratchadaphisek Road"),
+    ("ถนนอาจณรงค์", "At Narong Road"),
+    ("อาจณรงค์", "At Narong"),
+    ("ถนนพระรามที่ 1", "Rama I Road"),
+    ("พระรามที่ 1", "Rama I"),
+    ("ถนนพหลโยธิน", "Phahonyothin Road"),
+    ("ถนนวิสุทธิกษัตริย์", "Wisut Kasat Road"),
+    ("วิสุทธิกษัตริย์", "Wisut Kasat"),
+    ("ถนนราชสีมา", "Ratchasima Road"),
+    ("ราชสีมา", "Ratchasima"),
+    ("ถนนศรีอยุธยา", "Si Ayutthaya Road"),
+    ("ศรีอยุธยา", "Si Ayutthaya"),
+    ("ถนนลูกหลวง", "Luk Luang Road"),
+    ("ลูกหลวง", "Luk Luang"),
+    ("ถนนหลานหลวง", "Lan Luang Road"),
+    ("หลานหลวง", "Lan Luang"),
+    ("ถนนจักรพรรดิพงษ์", "Chakkraphat Phong Road"),
+    ("จักรพรรดิพงษ์", "Chakkraphat Phong"),
+    ("ถนนบำรุงเมือง", "Bamrung Mueang Road"),
+    ("บำรุงเมือง", "Bamrung Mueang"),
+    ("ถนนเฟื่องนคร", "Fueang Nakhon Road"),
+    ("เฟื่องนคร", "Fueang Nakhon"),
+    ("ถนนตะนาว", "Tanao Road"),
+    ("ตะนาว", "Tanao"),
+    ("ถนนข้าวสาร", "Khao San Road"),
+    ("ข้าวสาร", "Khao San"),
+    ("ถนนดินสอ", "Dinso Road"),
+]
+ROAD_WORDS.sort(key=lambda p: len(p[0]), reverse=True)
+
+
+def romanise(name_th: str | None) -> str:
+    if not name_th:
+        return "unnamed road"
+    s = name_th.translate(THAI_DIGITS).strip()
+    for th, en in ROAD_WORDS:
+        s = s.replace(th, en)
+    s = s.replace("ถนน", "Road ").replace("ซอย", "Soi ")
+    s = s.replace("(", " (").replace(")", ")")
+    s = re.sub(r"\s+", " ", s).strip()
+    # If transliteration failed for the significant words, the Thai original
+    # is still a valid label (and always available as nameTh).
+    if re.search(r"[ก-๙]", s):
+        return name_th
+    return s
+
+
+# ---------------------------------------------------------------------------
+# Road width measurement from road-area polygons
+# ---------------------------------------------------------------------------
+
+
+def line_polygon_width(px, py, dx, dy, poly) -> float | None:
+    """Length of the line (p + t·d) inside a polygon, via boundary crossings."""
+    ts = []
+    for ring in [poly["outer"]] + poly.get("holes", []):
+        for i in range(len(ring)):
+            ax, ay = ring[i]
+            bx, by = ring[(i + 1) % len(ring)]
+            ex, ey = bx - ax, by - ay
+            den = dx * ey - dy * ex
+            if abs(den) < 1e-12:
+                continue
+            t = ((ax - px) * ey - (ay - py) * ex) / den
+            u = ((ax - px) * dy - (ay - py) * dx) / den
+            if -1e-9 <= u <= 1 + 1e-9:
+                ts.append(t)
+    if len(ts) < 2:
+        return None
+    ts.sort()
+    # use extreme crossings; for a convex corridor this is the width
+    width = ts[-1] - ts[0]
+    return width if 1.5 < width < 90 else None
+
+
+def measure_road_width(road_pts, road_areas, fallback: float | None) -> float | None:
+    """road_areas is a list of (bbox, polygon) pairs (bbox precomputed once)."""
+    samples = []
+    total = 0.0
+    for i in range(len(road_pts) - 1):
+        total += math.hypot(road_pts[i + 1][0] - road_pts[i][0], road_pts[i + 1][1] - road_pts[i][1])
+    if total <= 0:
+        return fallback
+    for frac in (0.2, 0.4, 0.6, 0.8):
+        target = total * frac
+        acc = 0.0
+        best = None
+        for i in range(len(road_pts) - 1):
+            a, b = road_pts[i], road_pts[i + 1]
+            seg = math.hypot(b[0] - a[0], b[1] - a[1])
+            if acc + seg >= target:
+                t = (target - acc) / seg if seg else 0
+                best = (
+                    a[0] + t * (b[0] - a[0]),
+                    a[1] + t * (b[1] - a[1]),
+                    (b[0] - a[0]) / seg if seg else 1.0,
+                    (b[1] - a[1]) / seg if seg else 0.0,
+                )
+                break
+            acc += seg
+        if not best:
+            continue
+        px, py, ux, uy = best
+        nx, ny = -uy, ux
+        local = []
+        for (ox0, oy0, ox1, oy1), poly in road_areas:
+            if not (ox0 - 2 <= px <= ox1 + 2 and oy0 - 2 <= py <= oy1 + 2):
+                continue
+            w = line_polygon_width(px, py, nx, ny, poly)
+            if w is not None:
+                local.append(w)
+        if local:
+            samples.append(sorted(local)[len(local) // 2])
+    if samples:
+        return sorted(samples)[len(samples) // 2]
+    return fallback
+
+
+# ---------------------------------------------------------------------------
+# Main bake
+# ---------------------------------------------------------------------------
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--osm", action="store_true", help="attempt OSM Overpass gap-fill")
+    ap.add_argument("--refresh", action="store_true", help="ignore HTTP cache")
+    args = ap.parse_args()
+
+    t0 = time.time()
+    OUT.mkdir(parents=True, exist_ok=True)
+    TILES.mkdir(parents=True, exist_ok=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
+
+    print("• zones")
+    zones = load_zones()
+    tiles = build_tiles(zones)
+    comps = tile_components(tiles)
+    print(f"  {len(zones)} sub-zones, {len(tiles)} tiles, {len(comps)} fetch clusters")
+
+    # ---- fetch context layers per cluster ---------------------------------
+    print("• road areas / water / buildings / special areas / projects / stations")
+    road_area_polys = []
+    water_polys = []
+    bma_buildings = []
+    seen_area = set()
+    seen_water = set()
+    seen_bldg = set()
+
+    def add_polys(geojson, target, seen):
+        for feat in geojson.get("features", []):
+            for rings in geom_polygons(feat.get("geometry")):
+                key = (len(rings[0]), round(rings[0][0][0], 1), round(rings[0][0][1], 1))
+                if key in seen:
+                    continue
+                seen.add(key)
+                target.append(
+                    {"outer": [[x, y] for x, y in rings[0]], "holes": [[[x, y] for x, y in h] for h in rings[1:]]}
+                )
+
+    for ci, bbox in enumerate(comps):
+        name = f"comp{ci}_roadarea"
+        try:
+            gj = cached_layer(name, lambda b=bbox: arcgis_query("EXTERNAL/Basemap_2564_Public/MapServer", 15, b, out_fields="OBJECTID"), args.refresh)
+            add_polys(gj, road_area_polys, seen_area)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ! road areas cluster {ci}: {exc}")
+
+        name = f"comp{ci}_water"
+        try:
+            gj = cached_layer(name, lambda b=bbox: arcgis_query("EXTERNAL/Basemap_2564_Public/MapServer", 18, b, out_fields="OBJECTID"), args.refresh)
+            add_polys(gj, water_polys, seen_water)
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ! water cluster {ci}: {exc}")
+
+        name = f"comp{ci}_bldg"
+        try:
+            gj = cached_layer(
+                name,
+                lambda b=bbox: arcgis_query(
+                    "HID/BUILDING_2569/FeatureServer",
+                    0,
+                    b,
+                    out_fields="OBJECTID,BLDG_ID,BL_HEIGHT,BL_NSTOREY,BL_NAME_T,BL_USE",
+                    page=1000,
+                ),
+                args.refresh,
+            )
+            got = 0
+            for feat in gj.get("features", []):
+                props = feat.get("properties") or {}
+                geom = feat.get("geometry")
+                if not geom:
+                    continue
+                parts = geom_polygons(geom)
+                if not parts:
+                    continue
+                rings = parts[0]
+                outer = rings[0]
+                cx, cy = ring_centroid(outer)
+                ix, iy = math.floor(cx / TILE_SIZE), math.floor(cy / TILE_SIZE)
+                if (ix, iy) not in tiles:
+                    continue
+                bldg_id = props.get("BLDG_ID")
+                if bldg_id:
+                    key = f"b:{bldg_id}"
+                else:
+                    key = "g:" + hashlib.md5(
+                        json.dumps(outer, separators=(",", ":")).encode()
+                    ).hexdigest()
+                if key in seen_bldg:
+                    continue
+                seen_bldg.add(key)
+                h = props.get("BL_HEIGHT")
+                storeys = props.get("BL_NSTOREY")
+                try:
+                    h = float(h) if h is not None else 0.0
+                except (TypeError, ValueError):
+                    h = 0.0
+                try:
+                    storeys = int(float(storeys)) if storeys not in (None, "") else None
+                except (TypeError, ValueError):
+                    storeys = None
+                estimated = not (h and h > 0)
+                if estimated:
+                    h = storeys * 3.2 if storeys else 6.0
+                name_th = props.get("BL_NAME_T")
+                rec = {
+                    "id": f"bma-{bldg_id}" if bldg_id else f"bma-{key[2:10]}",
+                    "footprint": [[x, y] for x, y in outer],
+                    "height": r1(h),
+                    "source": "bma",
+                    "estimated": estimated,
+                }
+                if storeys:
+                    rec["storeys"] = storeys
+                if name_th:
+                    rec["name"] = name_th
+                bma_buildings.append(rec)
+                got += 1
+            print(f"  cluster {ci}: buildings +{got}")
+        except Exception as exc:  # noqa: BLE001
+            print(f"  ! buildings cluster {ci}: {exc}")
+
+    # Fallback for the Sukhumvit cluster from the checked-in cache when the
+    # live service is unreachable.
+    if not bma_buildings:
+        cache_path = CACHED_GIS / "buildings2569_sukhumvit_y10.geojson"
+        if cache_path.exists():
+            print("  · using cached Sukhumvit buildings fallback")
+            with cache_path.open("r", encoding="utf-8") as fh:
+                fj = json.load(fh)
+            for feat in fj.get("features", []):
+                parts = geom_polygons(feat.get("geometry"))
+                if not parts:
+                    continue
+                outer = parts[0][0]
+                cx, cy = ring_centroid(outer)
+                if (math.floor(cx / TILE_SIZE), math.floor(cy / TILE_SIZE)) not in tiles:
+                    continue
+                key = "g:" + hashlib.md5(json.dumps(outer, separators=(",", ":")).encode()).hexdigest()
+                if key in seen_bldg:
+                    continue
+                seen_bldg.add(key)
+                props = feat.get("properties") or {}
+                h = props.get("BL_HEIGHT") or 0
+                try:
+                    h = float(h)
+                except (TypeError, ValueError):
+                    h = 0.0
+                storeys = props.get("BL_NSTOREY")
+                try:
+                    storeys = int(float(storeys)) if storeys not in (None, "", "NU") else None
+                except (TypeError, ValueError):
+                    storeys = None
+                estimated = not h
+                if estimated:
+                    h = (storeys * 3.2) if storeys else 6.0
+                rec = {
+                    "id": f"bma-{key[2:10]}",
+                    "footprint": [[x, y] for x, y in outer],
+                    "height": r1(h),
+                    "source": "bma",
+                    "estimated": estimated,
+                }
+                if storeys:
+                    rec["storeys"] = int(storeys)
+                bma_buildings.append(rec)
+
+    # ---- OSM gap-fill ------------------------------------------------------
+    osm_status = "not requested"
+    osm_buildings = []
+    if args.osm:
+        print("• OSM gap-fill (optional)")
+        osm_status = "unavailable"
+        # Only the Sukhumvit cluster is worth gap-filling from OSM: the BMA
+        # survey is densest there and the gap is post-survey towers.
+        osm_bbox = None
+        for z in zones:
+            if z["zoneId"] in ("Y10-7", "Y10-8", "Y10-4"):
+                x0, y0, x1, y1 = zone_bbox(z)
+                if osm_bbox is None:
+                    osm_bbox = [x0, y0, x1, y1]
+                else:
+                    osm_bbox = [min(osm_bbox[0], x0), min(osm_bbox[1], y0), max(osm_bbox[2], x1), max(osm_bbox[3], y1)]
+        if osm_bbox:
+            # Quote a tight envelope around the four Sukhumvit presets; this is
+            # where the BMA survey is densest and the post-survey gap matters.
+            s, w, n, e = 13.716, 100.561, 13.735, 100.581
+            q = f'[out:json][timeout:120];way["building"]({s},{w},{n},{e});out geom;'
+            try:
+                data = urllib.parse.urlencode({"data": q}).encode()
+                obj = http_json(OSM_MIRROR, data=data, timeout=180)
+                seen_keys = set()
+                bma_grid = make_building_grid(bma_buildings)
+                for el in obj.get("elements", []):
+                    if el.get("type") != "way":
+                        continue
+                    geom = el.get("geometry")
+                    if not geom:
+                        continue
+                    ring = [(r1(x), r1(y)) for x, y in (world(p["lon"], p["lat"]) for p in geom)]
+                    ring = clean_ring(ring, ccw=True)
+                    if not ring:
+                        continue
+                    cx, cy = ring_centroid(ring)
+                    ix, iy = math.floor(cx / TILE_SIZE), math.floor(cy / TILE_SIZE)
+                    if (ix, iy) not in tiles:
+                        continue
+                    key = f"osm-{el['id']}"
+                    if key in seen_keys:
+                        continue
+                    seen_keys.add(key)
+                    tags = el.get("tags") or {}
+                    h = parse_height(tags.get("height"))
+                    levels = parse_height(tags.get("building:levels"))
+                    estimated = True
+                    if h is not None and h > 0:
+                        estimated = False
+                    elif levels and levels > 0:
+                        h = levels * 3.2
+                    else:
+                        h = 6.0
+                    # Skip if it overlaps a BMA footprint by more than 30%.
+                    if overlaps_existing(ring, bma_grid) > 0.30:
+                        continue
+                    rec = {
+                        "id": key,
+                        "footprint": [[x, y] for x, y in ring],
+                        "height": r1(h),
+                        "source": "osm",
+                        "estimated": estimated,
+                    }
+                    osm_buildings.append(rec)
+                osm_status = f"applied ({len(osm_buildings)} buildings)"
+                print(f"  OSM: {osm_status}")
+            except Exception as exc:  # noqa: BLE001
+                osm_status = f"unavailable ({exc})"
+                print(f"  ! OSM: {osm_status}")
+
+    # ---- roads -------------------------------------------------------------
+    print("• roads")
+    road_area_index = [(bbox_of([(x, y) for x, y in p["outer"]]), p) for p in road_area_polys]
+    print(f"  {len(road_area_polys)} road-area polygons indexed")
+    roads_raw = []
+    for fname in ("roads_L0.geojson", "roads_L1.geojson", "roads_L2.geojson"):
+        path = CACHED_GIS / fname
+        if not path.exists():
+            continue
+        with path.open("r", encoding="utf-8") as fh:
+            fj = json.load(fh)
+        for feat in fj.get("features", []):
+            roads_raw.append((fname, feat))
+
+    zone_rings = [z["polygon"]["outer"] for z in zones]
+    zone_boxes = [bbox_of([(x, y) for x, y in zr]) for zr in zone_rings]
+    roads = []
+    for fname, feat in roads_raw:
+        props = feat.get("properties") or {}
+        lines = geom_lines(feat.get("geometry"))
+        for li, line in enumerate(lines):
+            if len(roads) % 250 == 0 and len(roads):
+                print(f"  roads processed {len(roads)}", flush=True)
+            # keep roads within 300 m of any Y.10 sub-zone (bbox prefilter first)
+            lx0, ly0, lx1, ly1 = bbox_of(line)
+            cand = []
+            for zr, zb in zip(zone_rings, zone_boxes):
+                if lx1 < zb[0] - BUFFER or lx0 > zb[2] + BUFFER or ly1 < zb[1] - BUFFER or ly0 > zb[3] + BUFFER:
+                    continue
+                cand.append((zr, zb))
+            if not cand:
+                continue
+            if min(
+                dist_ring_ring(line, zr)
+                if not (lx1 < zb[0] - BUFFER or lx0 > zb[2] + BUFFER or ly1 < zb[1] - BUFFER or ly0 > zb[3] + BUFFER)
+                else BUFFER + 1
+                for zr, zb in cand
+            ) > BUFFER:
+                continue
+            name_th = props.get("ROAD_NAME")
+            try:
+                row = float(props.get("ROAD_WIDTH")) if props.get("ROAD_WIDTH") not in (None, "") else 0.0
+            except (TypeError, ValueError):
+                row = 0.0
+            try:
+                surface = float(props.get("SURFACE_WIDTH")) if props.get("SURFACE_WIDTH") not in (None, "") else None
+            except (TypeError, ValueError):
+                surface = None
+            row_source = "official" if row > 0 else "measured"
+            if row <= 0:
+                row = measure_road_width(line, road_area_index, None)
+                if row is None:
+                    pl = props.get("PAVEMENT_LEFT") or 0
+                    pr = props.get("PAVEMENT_RIGHT") or 0
+                    if surface:
+                        try:
+                            row = surface + float(pl) + float(pr)
+                        except (TypeError, ValueError):
+                            row = surface
+                    else:
+                        row = 6.0
+                row_source = "measured"
+            oid = props.get("OBJECTID", li)
+            rid = f"r-{fname[6:8]}-{oid}-{li}"
+            rec = {
+                "id": rid,
+                "name": romanise(name_th),
+                "centreline": [[x, y] for x, y in line],
+                "rowWidth": r1(row),
+                "rowSource": row_source,
+                "publicAccess": True,
+                "continuity10m": "unknown",
+                "_source": fname,
+            }
+            if name_th:
+                rec["nameTh"] = name_th
+            if surface:
+                rec["surfaceWidth"] = r1(surface)
+            roads.append(rec)
+
+    # planned projects from the checked-in CPUD transport-projects layer
+    projects = []
+    proj_path = CACHED_GIS / "transport_projects_bbox.geojson"
+    if proj_path.exists():
+        with proj_path.open("r", encoding="utf-8") as fh:
+            fj = json.load(fh)
+        for feat in fj.get("features", []):
+            props = feat.get("properties") or {}
+            for rings in geom_polygons(feat.get("geometry")):
+                code = str(props.get("TPP_NAME") or "").translate(THAI_DIGITS)
+                if not code:
+                    continue
+                try:
+                    width = float(props.get("TPP_WIDTH") or 0)
+                except (TypeError, ValueError):
+                    width = 0.0
+                projects.append(
+                    {
+                        "code": code,
+                        "width": width,
+                        "poly": {"outer": [[x, y] for x, y in rings[0]], "holes": [[[x, y] for x, y in h] for h in rings[1:]]},
+                    }
+                )
+
+    def project_for_road(road):
+        pts = road["centreline"]
+        best = None
+        for pr in projects:
+            if pr["width"] <= road["rowWidth"] + 0.4:
+                continue
+            px0, py0, px1, py1 = bbox_of([(x, y) for x, y in pr["poly"]["outer"]])
+            rx0 = min(p[0] for p in pts)
+            rx1 = max(p[0] for p in pts)
+            ry0 = min(p[1] for p in pts)
+            ry1 = max(p[1] for p in pts)
+            if px1 < rx0 - 20 or px0 > rx1 + 20 or py1 < ry0 - 20 or py0 > ry1 + 20:
+                continue
+            inside = 0
+            total = 0
+            for i in range(0, max(1, len(pts) - 1), max(1, (len(pts) - 1) // 12)):
+                a = pts[i]
+                b = pts[min(i + 1, len(pts) - 1)]
+                m = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+                total += 1
+                if point_in_poly(m[0], m[1], pr["poly"]) or dist_pt_seg(
+                    m[0], m[1], px0, py0, px1, py1
+                ) < 12:
+                    # distance to the polygon proper
+                    if point_in_poly(m[0], m[1], pr["poly"]) or any(
+                        dist_pt_seg(m[0], m[1], pr["poly"]["outer"][j][0], pr["poly"]["outer"][j][1],
+                                    pr["poly"]["outer"][(j + 1) % len(pr["poly"]["outer"])][0],
+                                    pr["poly"]["outer"][(j + 1) % len(pr["poly"]["outer"])][1]) < 10
+                        for j in range(len(pr["poly"]["outer"]))
+                    ):
+                        inside += 1
+            if total and inside / total >= 0.45:
+                score = inside / total
+                if best is None or score > best[0]:
+                    best = (score, pr)
+        if best:
+            pr = best[1]
+            road["planned"] = {"width": r1(pr["width"]), "projectCode": pr["code"], "clause": "plan-36-2"}
+        return road
+
+    for road in roads:
+        project_for_road(road)
+
+    # continuity: best effort endpoint graph
+    for road in roads:
+        pts = road["centreline"]
+        ends = [pts[0], pts[-1]]
+        verdict = "unknown"
+        for other in roads:
+            if other is road:
+                continue
+            op = other["centreline"]
+            near = False
+            for e in ends:
+                for p in (op[0], op[-1]):
+                    if math.hypot(e[0] - p[0], e[1] - p[1]) < 20:
+                        near = True
+                        break
+                if near:
+                    break
+            if near:
+                if other["rowWidth"] >= 10:
+                    verdict = "yes"
+                    break
+                verdict = "no"
+        road["continuity10m"] = verdict
+        road.pop("_source", None)
+
+    # ---- special areas / stations -----------------------------------------
+    print("• special areas / stations")
+    special_areas = []
+    sa_path = CACHED_GIS / "special_areas_bbox.geojson"
+    if sa_path.exists():
+        with sa_path.open("r", encoding="utf-8") as fh:
+            fj = json.load(fh)
+        for feat in fj.get("features", []):
+            props = feat.get("properties") or {}
+            code = str(props.get("BD_CODE") or "")
+            if not code:
+                continue
+            for rings in geom_polygons(feat.get("geometry")):
+                outer = rings[0]
+                ox0, oy0, ox1, oy1 = bbox_of(outer)
+                if not any(
+                    not (ox1 < zb[0] - BUFFER - 200 or ox0 > zb[2] + BUFFER + 200 or oy1 < zb[1] - BUFFER - 200 or oy0 > zb[3] + BUFFER + 200)
+                    for zb in zone_boxes
+                ):
+                    continue
+                kind, cap = special_kind(code, props)
+                rec = {
+                    "code": code,
+                    "name": str(props.get("BD_SHORTNAME") or props.get("BD_SITE") or code),
+                    "nameTh": str(props.get("BD_SHORTNAME") or ""),
+                    "kind": kind,
+                    "polygon": {"outer": [[x, y] for x, y in outer], "holes": [[[x, y] for x, y in h] for h in rings[1:]]},
+                }
+                if cap is not None:
+                    rec["capM"] = cap
+                gaz = props.get("BD_DETAIL")
+                if gaz:
+                    rec["gazette"] = str(gaz)
+                special_areas.append(rec)
+
+    stations = []
+    st_path = CACHED_GIS / "rail_stations_bbox.geojson"
+    if st_path.exists():
+        with st_path.open("r", encoding="utf-8") as fh:
+            fj = json.load(fh)
+        for feat in fj.get("features", []):
+            props = feat.get("properties") or {}
+            pts = geom_points(feat.get("geometry"))
+            if not pts:
+                continue
+            pos = pts[0]
+            name_th = str(props.get("MS_NAME") or "").strip()
+            route = str(props.get("MS_ROUTE") or "")
+            stations.append(
+                {
+                    "id": f"st-{props.get('OBJECTID')}",
+                    "name": romanise(name_th) if name_th else "unnamed station",
+                    "line": station_line(route),
+                    "pos": [r1(pos[0]), r1(pos[1])],
+                }
+            )
+
+    # ---- tiles -------------------------------------------------------------
+    print("• tiles")
+    tile_buildings = defaultdict(list)
+    for b in bma_buildings + osm_buildings:
+        cx, cy = ring_centroid([(p[0], p[1]) for p in b["footprint"]])
+        key = (math.floor(cx / TILE_SIZE), math.floor(cy / TILE_SIZE))
+        if key in tiles:
+            tile_buildings[key].append(b)
+
+    tile_areas = defaultdict(list)
+    for poly in road_area_polys:
+        assign_poly_to_tiles(poly, tiles, tile_areas)
+    tile_water = defaultdict(list)
+    for poly in water_polys:
+        assign_poly_to_tiles(poly, tiles, tile_water)
+
+    for (ix, iy) in sorted(tiles):
+        key = f"{ix}_{iy}"
+        rec = {
+            "key": key,
+            "bbox": {
+                "minX": r1(ix * TILE_SIZE),
+                "minY": r1(iy * TILE_SIZE),
+                "maxX": r1((ix + 1) * TILE_SIZE),
+                "maxY": r1((iy + 1) * TILE_SIZE),
+            },
+            "buildings": sorted(tile_buildings.get((ix, iy), []), key=lambda b: b["id"]),
+            "roadAreas": tile_areas.get((ix, iy), []),
+            "water": tile_water.get((ix, iy), []),
+        }
+        write_json(TILES / f"{key}.json", rec, compact=True)
+
+    # ---- zones / roads / special areas / stations / presets ---------------
+    print("• writing top-level files")
+    write_json(OUT / "zones.json", zones)
+    # stable road order: id
+    roads.sort(key=lambda r: r["id"])
+    write_json(OUT / "roads.json", roads)
+    special_areas.sort(key=lambda a: (a["code"], a["name"]))
+    write_json(OUT / "special-areas.json", special_areas)
+    stations.sort(key=lambda s: s["id"])
+    write_json(OUT / "stations.json", stations)
+    presets = build_presets(roads)
+    write_json(OUT / "presets.json", presets)
+
+    baked_at = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    sources = [
+        {
+            "name": "BMA CPUD land-use plan B.E. 2556 (Y.10 sub-zones)",
+            "url": f"{CPUD}/GI_Platform/BMAGI_Planing/MapServer/1",
+            "surveyed": "2556 plan (2013); layer snapshot 2026-12-04",
+            "licence": "BMA CPUD public service (published for information only)",
+        },
+        {
+            "name": "BMA CPUD road right-of-way (ROAD_BMA layers 0–2)",
+            "url": f"{CPUD}/ROAD/ROAD_BMA/FeatureServer",
+            "surveyed": "2026-12-04",
+            "licence": "BMA CPUD public service",
+        },
+        {
+            "name": "BMA CPUD Basemap 2564 public (road areas, water)",
+            "url": f"{CPUD}/EXTERNAL/Basemap_2564_Public/MapServer",
+            "surveyed": "2564 basemap (2021)",
+            "licence": "BMA CPUD public service",
+        },
+        {
+            "name": "BMA CPUD buildings B.E. 2569 (survey years 2564–2568)",
+            "url": f"{CPUD}/HID/BUILDING_2569/FeatureServer/0",
+            "surveyed": "2564–2568 (2021–2025)",
+            "licence": "BMA CPUD public service",
+        },
+        {
+            "name": "BMA CPUD special-area ordinances",
+            "url": f"{CPUD}/GI_Platform/BMAGI_Planing/MapServer/2",
+            "surveyed": "2026-12-04",
+            "licence": "BMA CPUD public service",
+        },
+        {
+            "name": "BMA CPUD 2556 transport projects (planned widenings)",
+            "url": f"{CPUD}/GI_Platform/BMAGI_Planing/MapServer/4",
+            "surveyed": "2556 plan (2013)",
+            "licence": "BMA CPUD public service",
+        },
+        {
+            "name": "BMA CPUD rail stations",
+            "url": f"{CPUD}/GI_Platform/BMAGI_Thematic/MapServer/36",
+            "surveyed": "2564 (2021)",
+            "licence": "BMA CPUD public service",
+        },
+    ]
+    if args.osm and osm_buildings:
+        sources.append(
+            {
+                "name": "OpenStreetMap building gap-fill",
+                "url": OSM_MIRROR,
+                "surveyed": baked_at,
+                "licence": "© OpenStreetMap contributors, ODbL 1.0",
+            }
+        )
+    manifest = {
+        "version": "1",
+        "bakedAt": baked_at,
+        "origin": {"E": ORIGIN_E, "N": ORIGIN_N},
+        "tileSize": TILE_SIZE,
+        "tiles": sorted(f"{ix}_{iy}" for ix, iy in tiles),
+        "sources": sources,
+        "counts": {
+            "zones": len(zones),
+            "roads": len(roads),
+            "buildingsBma": len(bma_buildings),
+            "buildingsOsm": len(osm_buildings),
+            "roadAreas": len(road_area_polys),
+            "water": len(water_polys),
+            "specialAreas": len(special_areas),
+            "stations": len(stations),
+            "tiles": len(tiles),
+        },
+        "osmGapFill": osm_status,
+        "presets": [p["id"] for p in presets],
+    }
+    write_json(OUT / "manifest.json", manifest)
+
+    # ---- size report -------------------------------------------------------
+    total_raw = total_gz = 0
+    by_file = []
+    for p in sorted(OUT.rglob("*.json")):
+        raw = p.read_bytes()
+        gz = gzip.compress(raw, 9)
+        total_raw += len(raw)
+        total_gz += len(gz)
+        if p.parent.name != "tiles":
+            by_file.append((str(p.relative_to(OUT)), len(raw), len(gz)))
+    print("\n  top-level files:")
+    for name, raw, gz in by_file:
+        print(f"    {name:28s} {raw/1024:9.1f} kB  gzip {gz/1024:8.1f} kB")
+    print(f"  tiles: {len(tiles)} files")
+    print(f"  TOTAL raw {total_raw/1024/1024:.2f} MB · gzip {total_gz/1024/1024:.2f} MB")
+    print(f"  done in {time.time() - t0:.1f}s")
+
+
+# ---------------------------------------------------------------------------
+# Helpers used by main
+# ---------------------------------------------------------------------------
+
+
+def parse_height(v):
+    if v is None:
+        return None
+    if isinstance(v, (int, float)):
+        return float(v)
+    s = str(v).strip().lower().replace("m", "").split(";")[0].replace(",", ".")
+    m = re.search(r"\d+(?:\.\d+)?", s)
+    return float(m.group(0)) if m else None
+
+
+def make_building_grid(bma_buildings, cell=50):
+    grid = defaultdict(list)
+    for b in bma_buildings:
+        x0, y0, x1, y1 = bbox_of([(p[0], p[1]) for p in b["footprint"]])
+        for ix in range(math.floor(x0 / cell), math.floor(x1 / cell) + 1):
+            for iy in range(math.floor(y0 / cell), math.floor(y1 / cell) + 1):
+                grid[(ix, iy)].append(b)
+    return grid
+
+
+def overlaps_existing(ring, building_grid, cell=50) -> float:
+    """Approximate fraction of `ring` covered by any BMA footprint."""
+    x0, y0, x1, y1 = bbox_of(ring)
+    cands = []
+    seen = set()
+    for ix in range(math.floor(x0 / cell), math.floor(x1 / cell) + 1):
+        for iy in range(math.floor(y0 / cell), math.floor(y1 / cell) + 1):
+            for b in building_grid.get((ix, iy), []):
+                if id(b) in seen:
+                    continue
+                seen.add(id(b))
+                cands.append(b)
+    if not cands:
+        return 0.0
+    # deterministic 5×5 sample grid inside the OSM bbox; a point counts as
+    # covered when it sits inside any candidate BMA footprint.
+    covered = 0
+    total = 0
+    for ix in range(5):
+        for iy in range(5):
+            px = x0 + (ix + 0.5) / 5 * (x1 - x0)
+            py = y0 + (iy + 0.5) / 5 * (y1 - y0)
+            if not point_in_ring(px, py, ring):
+                continue
+            total += 1
+            for b in cands:
+                if point_in_ring(px, py, [(p[0], p[1]) for p in b["footprint"]]):
+                    covered += 1
+                    break
+    return covered / total if total else 0.0
+
+
+def special_kind(code: str, props: dict):
+    prefix = code.split(".")[0]
+    site = str(props.get("BD_SITE") or "")
+    if code.startswith("2.1"):
+        return "heightCap", 24 if "2" in site else 16
+    if code.startswith("2.2"):
+        return "heightCap", 20
+    if code.startswith("3.1"):
+        return "useBan", None
+    if code.startswith("6.25"):
+        return "roadsideStrip", None
+    if code.startswith("7.1"):
+        return "useBan", None
+    if code.startswith("7.2"):
+        return "info", None
+    if code.startswith("2.8"):
+        return "useBan", None
+    return "info", None
+
+
+def station_line(route: str) -> str:
+    r = route or ""
+    if "สีเขียว" in r:
+        return "BTS Green Line"
+    if "สีน้ำเงิน" in r:
+        return "MRT Blue Line"
+    if "สีม่วง" in r:
+        return "MRT Purple Line"
+    if "แอร์พอร์ต" in r or "สีแดง" in r:
+        return "Airport Rail Link / SRT Red"
+    if "สีเหลือง" in r:
+        return "MRT Yellow Line"
+    if "สีชมพู" in r:
+        return "MRT Pink Line"
+    return r.strip() or "rail"
+
+
+def assign_poly_to_tiles(poly, tiles, target):
+    outer = [(x, y) for x, y in poly["outer"]]
+    x0, y0, x1, y1 = bbox_of(outer)
+    for ix in range(math.floor(x0 / TILE_SIZE), math.floor(x1 / TILE_SIZE) + 1):
+        for iy in range(math.floor(y0 / TILE_SIZE), math.floor(y1 / TILE_SIZE) + 1):
+            if (ix, iy) not in tiles:
+                continue
+            tx0, ty0 = ix * TILE_SIZE, iy * TILE_SIZE
+            tx1, ty1 = tx0 + TILE_SIZE, ty0 + TILE_SIZE
+            clipped = clip_ring_to_rect(outer, tx0, ty0, tx1, ty1)
+            clipped = clean_ring(clipped, ccw=True) if clipped else []
+            if not clipped:
+                continue
+            holes = []
+            for h in poly.get("holes", []):
+                ch = clip_ring_to_rect(h, tx0, ty0, tx1, ty1)
+                ch = clean_ring(ch, ccw=False) if ch else []
+                if ch:
+                    holes.append([[x, y] for x, y in ch])
+            target[(ix, iy)].append({"outer": [[x, y] for x, y in clipped], "holes": holes})
+
+
+def write_json(path: Path, obj, compact: bool = False):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(obj, ensure_ascii=False, separators=(",", ":") if compact else None)
+    path.write_text(text, encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Presets (exact rings validated against the baked road right-of-way)
+# ---------------------------------------------------------------------------
+
+PRESET_RINGS = {
+    "soi22": [
+        [1288.0, -2790.0], [1291.1, -2787.2], [1293.8, -2738.3],
+        [1290.9, -2735.1], [1244.0, -2732.6], [1241.0, -2787.5],
+    ],
+    "narrow-soi": [
+        [1174.0, -2845.8], [1176.3, -2807.9], [1142.4, -2805.9], [1140.1, -2843.8],
+    ],
+    "corner-l": [
+        [1227.6, -2799.8], [1231.2, -2745.9], [1191.3, -2743.2],
+        [1189.6, -2769.1], [1182.9, -2768.4], [1179.9, -2794.2],
+    ],
+    "soi26": [
+        [1853.8, -2636.6], [1875.2, -2587.0], [1829.3, -2567.2], [1807.9, -2616.8],
+    ],
+}
+
+PRESET_META = {
+    "soi22": {
+        "name": "Sukhumvit Soi 22 car park",
+        "shows": "ROW 11 m: high-rise allowed; hotel > 80 rooms / office > 10,000 m² / commercial > 5,000 m² fail (road < 12 m, BTS > 500 m).",
+    },
+    "narrow-soi": {
+        "name": "Narrow soi plot — Soi Sai Nam Thip 3",
+        "shows": "5 m ROW: high-rise not allowed; the 'Under 23 m' envelope wins.",
+    },
+    "corner-l": {
+        "name": "L-shaped corner plot — Soi 22 × Soi Sai Nam Thip 2",
+        "shows": "Two frontages; the wider 11 m road sets the height plane (MR 55 ข้อ 45–46).",
+    },
+    "soi26": {
+        "name": "Sukhumvit Soi 26 widening plot",
+        "shows": "Planned widening ข54 (11.4 → 16 m): setbacks and height plane measured from the planned ROW line.",
+    },
+}
+
+
+def build_presets(roads):
+    # sanity: rings are CCW, valid, and clear of every current road ROW
+    out = []
+    for pid, ring in PRESET_RINGS.items():
+        pts = [(r1(x), r1(y)) for x, y in ring]
+        assert len(pts) >= 3
+        assert pts[0] != pts[-1]
+        assert ring_area(pts) > 0, f"{pid} is not CCW"
+        for road in roads:
+            hw = road["rowWidth"] / 2 - 0.15
+            cl = [(p[0], p[1]) for p in road["centreline"]]
+            if min(
+                seg_seg_dist(pts[i], pts[(i + 1) % len(pts)], cl[j], cl[j + 1])
+                for i in range(len(pts))
+                for j in range(len(cl) - 1)
+            ) < hw:
+                raise AssertionError(f"preset {pid} overlaps {road['id']} ({road['name']})")
+        cx, cy = ring_centroid(pts)
+        meta = PRESET_META[pid]
+        out.append(
+            {
+                "id": pid,
+                "name": meta["name"],
+                "shows": meta["shows"],
+                "plot": [[x, y] for x, y in pts],
+                "focus": [r1(cx), r1(cy)],
+                "hypothetical": True,
+            }
+        )
+    return out
+
+
+if __name__ == "__main__":
+    main()

@@ -14,6 +14,7 @@ __pycache__/
 .venv/
 # data bake intermediates
 data-bake/cache/
+data-bake/.venv/
 # os/editor
 .DS_Store
 *.swp
