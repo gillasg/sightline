@@ -411,9 +411,9 @@ function DesignAssumptions() {
 export function AllowedPanel() {
   const result = useApp((s) => s.result)!;
   const presetId = useApp((s) => s.presetId);
-  const buildingType = useApp((s) => s.buildingType);
+  const site = useApp((s) => s.site);
   const unit = useApp((s) => s.settings.areaUnit);
-  const meta = siteMetaFor(presetId, buildingType);
+  const meta = siteMetaFor(site, presetId);
   const zoneLabel = meta.zoneId ?? 'Y.10';
   const switches = switchQuestions();
 

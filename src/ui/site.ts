@@ -1,15 +1,13 @@
 /**
  * Read-only presentation metadata for the preset plots.
  *
- * The store currently serves fixtures and does not expose SiteContext, so the
- * zone / provenance lines are read from the matching fixture. When the engine
- * is wired in, these two helpers are the only places that need to change.
- * See CONTRACT-NOTES.md.
+ * Preset names come from the fixtures; zone and provenance come from the
+ * store's resolved SiteContext.
  */
 import { FIXTURES, type FixtureId } from '../../fixtures';
 import type { BuildingType } from '../contracts/engine';
 import type { PresetId } from '../app/store';
-import type { PresetPlot } from '../contracts/site';
+import type { PresetPlot, SiteContext } from '../contracts/site';
 
 export const PRESET_ORDER: PresetPlot['id'][] = ['soi22', 'narrow-soi', 'corner-l', 'soi26'];
 
@@ -45,17 +43,15 @@ const EMPTY_SITE: SiteMeta = {
   presetName: null,
 };
 
-/** Zone sub-zone and data provenance for the current preset, if it has one. */
-export function siteMetaFor(presetId: PresetId, buildingType: BuildingType): SiteMeta {
-  const fid = fixtureIdFor(presetId, buildingType);
-  if (!fid) return EMPTY_SITE;
-  const fixture = FIXTURES[fid];
-  const raw = fixture.input.site.zone.zoneId;
+/** Zone sub-zone and data provenance for the current site (from the store). */
+export function siteMetaFor(site: SiteContext | null, presetId: PresetId): SiteMeta {
+  if (!site) return EMPTY_SITE;
+  const raw = site.zone.zoneId;
   return {
     zoneId: raw,
     zoneTh: raw ? raw.replace(/^Y10-/, 'ย.10-') : null,
-    provenance: fixture.input.site.provenance,
-    presetName: fixture.meta.name,
+    provenance: site.provenance,
+    presetName: presetId === 'custom' ? null : PRESETS.find((p) => p.id === presetId)?.name ?? null,
   };
 }
 

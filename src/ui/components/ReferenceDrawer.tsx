@@ -12,8 +12,8 @@ export function ReferenceDrawer() {
   const open = useApp((s) => s.referenceOpen);
   const setReferenceOpen = useApp((s) => s.setReferenceOpen);
   const presetId = useApp((s) => s.presetId);
-  const buildingType = useApp((s) => s.buildingType);
-  const meta = siteMetaFor(presetId, buildingType);
+  const site = useApp((s) => s.site);
+  const meta = siteMetaFor(site, presetId);
   const switchById = new Map(switchQuestions().map((q) => [q.id, q]));
 
   useEffect(() => {
