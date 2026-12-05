@@ -76,6 +76,8 @@ export function App() {
         const out: ContextBuilding[] = [];
         for (const t of tiles) for (const b of t.buildings) if (!seen.has(b.id)) { seen.add(b.id); out.push(b); }
         setBuildings(out);
+        const recordedBma = out.reduce((n, b) => n + (b.source === 'bma' && !b.estimated ? 1 : 0), 0);
+        useApp.getState().setContextHeights({ recordedBma, estimated: out.length - recordedBma });
       })
       .catch(() => {});
     return () => {
@@ -107,6 +109,7 @@ export function App() {
     const cut = Number(q.get('cut'));
     if (q.get('cut') !== null && Number.isFinite(cut)) st.setSectionCut(cut > 1 ? cut / 100 : cut);
     if (q.get('view') === 'compare') st.setConceptView('compare');
+    if (q.get('light') === 'dusk') st.setSun({ lighting: 'dusk' });
     // a concept named in the link is applied once a result offers it fitted
     const want = q.get('concept') as ConceptKind | null;
     const pick = () => {
@@ -132,6 +135,7 @@ export function App() {
         if (Math.abs(a.sectionCut - 0.5) > 0.004) p.set('cut', String(Math.round(a.sectionCut * 100)));
         p.set('hour', `${Math.floor(a.sun.minutes / 60)}:${String(a.sun.minutes % 60).padStart(2, '0')}`);
         if (a.camera !== 'perspective') p.set('camera', a.camera);
+        if (a.sun.lighting === 'dusk') p.set('light', 'dusk');
         if (a.focusRule) p.set('focus', a.focusRule);
         const next = `${window.location.pathname}?${p.toString()}`;
         if (next !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(null, '', next);
@@ -187,6 +191,7 @@ export function App() {
           focusRule={focusRule}
           editable={mode === 'allowed'}
           sun={sunAt}
+          lighting={sun.lighting}
           camera={camera}
           areaUnit={areaUnit}
           section={section3d}

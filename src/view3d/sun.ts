@@ -54,3 +54,25 @@ export function sunDirectionThree(sun: SunPosition): [number, number, number] {
   const [east, north, up] = sun.direction;
   return [east, up, -north];
 }
+
+/** The 16 winds, north-based clockwise, one every 22.5°. */
+const COMPASS_16 = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'] as const;
+
+/** Nearest 16-wind compass point for a north-based clockwise azimuth. */
+export function compass16(azDeg: number): string {
+  const az = ((azDeg % 360) + 360) % 360;
+  return COMPASS_16[Math.round(az / 22.5) % 16];
+}
+
+/**
+ * Length (metres) of the shadow cast by a vertical object `heightM` tall for a
+ * sun at `altDeg` above the horizon: h / tan(alt). Returns null when the sun is
+ * at or below the horizon (alt ≤ 0.5°, so near-zero tangents never explode) or
+ * when either input is not finite.
+ */
+export function shadowLength(heightM: number, altDeg: number): number | null {
+  if (!Number.isFinite(heightM) || !Number.isFinite(altDeg)) return null;
+  if (altDeg <= 0.5) return null;
+  const length = heightM / Math.tan(altDeg * DEG);
+  return Number.isFinite(length) ? length : null;
+}
