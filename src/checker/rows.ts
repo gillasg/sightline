@@ -52,7 +52,8 @@ import {
   squareFits,
 } from './geometry';
 
-const EPS = 1e-6;
+/** Geometric tolerance: engine output is mm-rounded with ~2 cm arc approximation. */
+const EPS = 0.02;
 
 function num(v: number | null | undefined): number | null {
   return typeof v === 'number' && Number.isFinite(v) ? Math.round(v * 1e6) / 1e6 : null;
