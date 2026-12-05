@@ -28,6 +28,7 @@ import {
   eiaFlags,
   highriseAccessRowM,
   parkingRequired,
+  shophouseParking,
   rainTankM3,
   requiredOpenSpaceM2,
   roadSetback,
@@ -837,6 +838,15 @@ export function buildRows(input: CheckInput, model: CheckModel): CheckRow[] {
 
   // ---------------------------------------------------------------- parking
   push((() => {
+    if (input.concept.id === 'shophouse-row') {
+      // Ord. 84(11): 1 per unit (unit > 240 m² → 1 per 120 m²); units = ground-floor shop prisms.
+      const prisms = (input.concept.design?.buildings ?? []).flatMap((b) => b.prisms);
+      const key = (p: Prism) => p.footprint.outer.map((v) => `${v[0].toFixed(2)},${v[1].toFixed(2)}`).join(';');
+      const ground = prisms.filter((p) => p.use === 'retail' && p.z0 <= 0.01);
+      const areas = ground.map((g) => prisms.filter((p) => key(p) === key(g)).reduce((s, p) => s + polygonArea(p.footprint) * p.floors, 0));
+      const req = shophouseParking(ground.length, areas, totalGfa, model.maxHeightM);
+      return row('parking', passFail(model.parkingProvided + EPS >= req), model.parkingProvided, req, 'spaces', '>=', `Provided ${model.parkingProvided} vs ${req} required (shophouse: 1 per unit, Ord. 84(11)).`);
+    }
     const demand = parkingRequired({
       type,
       baseGfa: totalGfa,

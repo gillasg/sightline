@@ -254,6 +254,19 @@ export function hotelParking(rooms: number): number {
   const over = Math.ceil(Math.max(0, rooms - 100) / 10);
   return first + to100 + over;
 }
+/**
+ * Shophouse row (Ord. 84(11)): ≥ 1 space per unit; a unit over 240 m² needs 1 per 120 m².
+ * A row that is a large building also meets max(1 per 120 m², per-use) (84(16)).
+ */
+export function shophouseParking(units: number, unitAreas: number[], gfa: number, heightM: number): number {
+  let byUse = 0;
+  for (let i = 0; i < units; i++) {
+    const a = unitAreas[i] ?? 0;
+    byUse += a > 240 ? Math.ceil(a / 120) : 1;
+  }
+  const large = isLargeBuilding(gfa, heightM) ? Math.ceil(gfa / 120) : 0;
+  return Math.max(byUse, large);
+}
 /** MR 7 ข้อ 3(1) restaurant: ≤ 750 m² → 1/15 m²; excess → 1/30 m². */
 export function restaurantParkingMr7(tableM2: number): number {
   if (tableM2 <= 0) return 0;

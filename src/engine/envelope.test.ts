@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+/** Engine is SAFETY_M (5 cm) conservative: within 1% below the exact legal value, never above. */
+const near = (v: number, exact: number) => { expect(v).toBeLessThanOrEqual(exact + 0.01); expect(v).toBeGreaterThan(exact * 0.99); };
 import { buildContext, solveRegime, accessCheck } from './envelope';
 import { defaultSettings } from '../contracts/defaults';
 import type { Road } from '../contracts/site';
@@ -16,10 +18,10 @@ describe('envelope golden G3/G4', () => {
   it('ordinary slices and cap', () => {
     const r = solveRegime(ctx, 'ordinary', 'condo', s, 22000, { allowed: true }, new Set());
     const e = r.envelope;
-    expect(e.floors).toBe(6); // 5 × 1,925 = 9,625, 6th floor partial up to 9,999
-    expect(e.slices[0].areaM2).toBeCloseTo(2387.4, 0);
-    expect(e.slices[3].areaM2).toBeCloseTo(2239.6, 0);
-    expect(r.footprintCapM2).toBeCloseTo(1925, 0);
+    expect(e.floors).toBe(6); // 5 full floors at the 1,925 m² cap + a partial 6th up to 9,999
+    near(e.slices[0].areaM2, 2387.4);
+    near(e.slices[3].areaM2, 2239.6);
+    near(r.footprintCapM2, 1925);
     expect(e.maxGfaLegal).toBeGreaterThanOrEqual(9998.5);
     expect(e.maxGfaLegal).toBeLessThan(10000);
   });
@@ -28,13 +30,15 @@ describe('envelope golden G3/G4', () => {
     expect(acc.allowed).toBe(true);
     const off = new Set<string>(['fire-road']);
     const r = solveRegime(ctx, 'highrise', 'condo', s, 1e9, acc, off);
-    expect(areaM2Of(r, 0)).toBeCloseTo(1634, 0);
-    expect(areaM2Of(r, 12)).toBeCloseTo(1596, 0);
-    expect(areaM2Of(r, 17)).toBeCloseTo(1339.5, 0);
+    near(areaM2Of(r, 0), 1634);
+    near(areaM2Of(r, 12), 1596);
+    near(areaM2Of(r, 17), 1339.5);
   });
   it('fire-road balance matches hand model', () => {
     const r = solveRegime(ctx, 'highrise', 'condo', s, 22000, { allowed: true }, new Set());
-    expect(r.envelope.slices[0].areaM2).toBeCloseTo(965.6, -1);
+    // engine targets 50.5% permeable (margin) vs the exact 50% hand model → within 2% below
+    expect(r.envelope.slices[0].areaM2).toBeLessThanOrEqual(965.6);
+    expect(r.envelope.slices[0].areaM2).toBeGreaterThan(965.6 * 0.98);
   });
 });
 function areaM2Of(r: ReturnType<typeof solveRegime>, i: number) { return r.envelope.slices[i].areaM2; }

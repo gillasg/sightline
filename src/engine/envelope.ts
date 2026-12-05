@@ -41,6 +41,8 @@ export interface EnvelopeContext {
 }
 
 const ORDINARY_MAX_GFA = VERY_LARGE_GFA_M2 - 1; // "< 10,000"
+/** Conservative margin on every distance rule (engine output is mm-rounded, arcs ~2 cm). */
+export const SAFETY_M = 0.05;
 const HIGHRISE_MAX_FLOORS = 90;
 
 /** Offset a polyline sideways by d (positive = left of direction). Mitre-free, per-vertex average normal. */
@@ -125,14 +127,14 @@ export function buildContext(plotRing: Ring, roads: RoadEdgeIn[]): EnvelopeConte
     const farRow = offsetPolyline(road.centreline, (-s * widthUsed) / 2);
     const sb = roadSetback(widthUsed);
     const datum = sb.datum === 'centreline' ? road.centreline : nearRow;
-    const radius = sb.datum === 'centreline' ? sb.distanceM : widthUsed / 2 + sb.distanceM;
+    const radius = (sb.datum === 'centreline' ? sb.distanceM : widthUsed / 2 + sb.distanceM) + SAFETY_M;
     const clipped = road.planned ? areaM2(intersect(plot, bufferLines([frame.line(road.centreline)], widthUsed / 2))) : 0;
     roadEdges.push({ edgeIndex, road, widthUsed, nearRow, farRow, setbackDatum: datum, setbackM: sb.distanceM, clippedM2: clipped });
     if (done.has(road.id)) continue;
     done.add(road.id);
     farLines.push(farRow);
     setbackCut = union(setbackCut, bufferLines([frame.line(road.centreline)], radius));
-    clearanceCut = union(clearanceCut, bufferLines([frame.line(road.centreline)], widthUsed / 2 + MR33.clearanceM));
+    clearanceCut = union(clearanceCut, bufferLines([frame.line(road.centreline)], widthUsed / 2 + MR33.clearanceM + SAFETY_M));
   }
   const roadIdx = new Set(roads.map((r) => r.edgeIndex));
   const boundaryEdges: Polyline[] = [];
@@ -169,14 +171,14 @@ export function sliceAt(ctx: EnvelopeContext, zTop: number, o: SliceOpts): P64 {
     a = difference(a, ctx.setbackCut);
     if (o.regime === 'ordinary') {
       const d = sideRearInsetM(zTop, o.buildingHeightM);
-      a = difference(a, bufferLines(ctx.boundaryEdges.map((e) => f.line(e)), d));
+      a = difference(a, bufferLines(ctx.boundaryEdges.map((e) => f.line(e)), d + SAFETY_M));
     } else {
       a = difference(a, offsetInsetAll(ctx));
     }
   }
   if (o.heightPlane && zTop > 0 && ctx.farLines.length) {
     // ceiling = 2 × distance to far ROW line → keep points with distance ≥ z/2
-    a = difference(a, bufferLines(ctx.farLines.map((l) => f.line(l)), zTop / 2));
+    a = difference(a, bufferLines(ctx.farLines.map((l) => f.line(l)), zTop / 2 + SAFETY_M));
   }
   return clean(a);
 }
@@ -186,7 +188,7 @@ function offsetInsetAll(ctx: EnvelopeContext): P64 {
   let v = insetCache.get(ctx);
   if (!v) {
     // 6 m from every boundary (ROW line included) and from the planned ROW line.
-    const band = difference(ctx.plot, offset(ctx.plot, -MR33.clearanceM));
+    const band = difference(ctx.plot, offset(ctx.plot, -(MR33.clearanceM + SAFETY_M)));
     v = union(band, ctx.clearanceCut);
     insetCache.set(ctx, v);
   }
@@ -212,7 +214,7 @@ export function fireRoadBalance(ctx: EnvelopeContext, fp: P64): { fp: P64; t: nu
     if (A <= 0) return true;
     const ring = areaM2(difference(intersect(offset(cand, MR33.fireRoadM), ctx.plot), cand));
     const open = ctx.plotAreaM2 - A;
-    return open - ring >= 0.5 * open - 1e-6;
+    return open - ring >= 0.505 * open;
   };
   if (ok(fp)) return { fp, t: 0 };
   let lo = 0;

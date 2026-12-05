@@ -439,7 +439,13 @@ function scanlineUnionArea(polys: Polygon[], dy = 0.25): number {
  * - Otherwise: 0.25 m horizontal scanline (stated tolerance).
  */
 export function unionArea(polys: Polygon[], dy = 0.25): number {
-  const valid = polys.filter((p) => p && polygonArea(p) > 1e-9);
+  const raw = polys.filter((p) => p && polygonArea(p) > 1e-9);
+  // Stacked prisms often share an identical footprint, or sit wholly inside a
+  // larger one (tower on podium): drop those exactly before any rasterising.
+  const key = (p: Polygon) => p.outer.map((v) => `${v[0].toFixed(3)},${v[1].toFixed(3)}`).join(';');
+  const seen = new Set<string>();
+  const uniq = raw.filter((p) => (seen.has(key(p)) ? false : (seen.add(key(p)), true)));
+  const valid = uniq.filter((p, i) => !uniq.some((q, j) => j !== i && polygonArea(q) >= polygonArea(p) && p.holes.length === 0 && q.holes.length === 0 && ringInsideRing(p.outer, q)));
   if (!valid.length) return 0;
   if (valid.length === 1) return polygonArea(valid[0]);
   let disjoint = true;
@@ -616,11 +622,31 @@ export function squareFits(poly: Polygon, side: number, step = 0.5): boolean {
     [half, half],
     [-half, half],
   ];
-  for (const angle of [0, Math.PI / 6, Math.PI / 4]) {
+  // Try fixed angles plus every edge direction (decks follow the plate, at any bearing).
+  const angles = [0, Math.PI / 6, Math.PI / 4];
+  for (let i = 0; i < poly.outer.length; i++) {
+    const a = poly.outer[i];
+    const b = poly.outer[(i + 1) % poly.outer.length];
+    const t = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    angles.push(((t % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2));
+  }
+  for (const angle of angles) {
     const c = Math.cos(angle);
     const s = Math.sin(angle);
+    let cx = 0;
+    let cy = 0;
+    for (const p of poly.outer) {
+      cx += p[0];
+      cy += p[1];
+    }
+    cx /= poly.outer.length;
+    cy /= poly.outer.length;
+    const centres: Vec2[] = [[cx, cy]];
     for (let y = minY + half; y <= maxY - half + 1e-9; y += stride) {
-      for (let x = minX + half; x <= maxX - half + 1e-9; x += stride) {
+      for (let x = minX + half; x <= maxX - half + 1e-9; x += stride) centres.push([x, y]);
+    }
+    for (const [x, y] of centres) {
+      {
         if (!pointInPolygon([x, y], poly)) continue;
         let ok = true;
         for (const [dx, dy] of corners) {
@@ -679,4 +705,31 @@ export function centroidOfRing(ring: Ring): Vec2 | null {
 
 export function midpoint(a: Vec2, b: Vec2): Vec2 {
   return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+}
+
+/** Every vertex and edge midpoint of `r` inside (or on) polygon `q`. */
+function ringInsideRing(r: Vec2[], q: Polygon): boolean {
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i];
+    const b = r[(i + 1) % r.length];
+    const m: Vec2 = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    for (const p of [a, m]) {
+      if (!pointInPolygon(p, q) && pointRingDistanceLocal(p, q.outer) > 1e-6) return false;
+    }
+  }
+  return true;
+}
+
+function pointRingDistanceLocal(p: Vec2, r: Vec2[]): number {
+  let d = Infinity;
+  for (let i = 0; i < r.length; i++) {
+    const a = r[i];
+    const b = r[(i + 1) % r.length];
+    const dx = b[0] - a[0];
+    const dy = b[1] - a[1];
+    const L2 = dx * dx + dy * dy;
+    const t = L2 > 0 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L2)) : 0;
+    d = Math.min(d, Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy));
+  }
+  return d;
 }

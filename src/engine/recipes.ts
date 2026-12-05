@@ -1,0 +1,730 @@
+/**
+ * Deterministic concept recipes (no optimiser). Each recipe re-solves from the
+ * envelope on every change and either returns a design or a greyed card with
+ * the reason. The independent checker then re-measures the result.
+ *
+ * Envelope as a height field: H(x,y) = min(2 × far-edge distance, regime cap).
+ * Recipes try 2–4 orientations, place plates at the rear (where H is highest),
+ * size parking in closed form, balance fire road vs 50% permeable, then trim to FAR.
+ */
+import type { Ring, Vec2, Polygon } from '../contracts/geometry';
+import type {
+  AreaSchedule, BuildingType, Concept, ConceptKind, DesignBuilding, Prism, SiteElement, Settings, Use, Design,
+} from '../contracts/engine';
+import {
+  parkingRequired, accessibleBays, rainTankM3, useTest, requiredOpenSpaceM2, VERY_LARGE_GFA_M2, HIGHRISE_HEIGHT_M,
+  MR33, buildingSpacingM, SHOPHOUSE, SHOPHOUSE_GROUND_MIN_M, SHOPHOUSE_UPPER_MIN_M, REAR_WALKWAY_M, needsRearWalkway,
+  roadSetback, sideRearInsetM, shophouseParking, HEIGHT_PLANE_RATIO,
+} from '../law/numbers';
+import {
+  areaM2, clean, difference, intersect, offset, opening, union, newPaths, bufferLines, JoinType, type P64,
+} from './kernel';
+import { type EnvelopeContext, type EnvelopeOut, sliceAt, floorTops, frontageByRoad } from './envelope';
+
+const ORD_MAX = VERY_LARGE_GFA_M2 - 10; // per building, strictly < 10,000 with margin
+const MAX_PLATE: Record<BuildingType, number> = { condo: 1100, hotel: 1200, office: 1600, retail: 2500 };
+const LOBBY_M2 = 120;
+
+export interface RecipeEnv {
+  ctx: EnvelopeContext;
+  type: BuildingType;
+  s: Settings;
+  farTotal: number;
+  ord: EnvelopeOut;
+  hr: EnvelopeOut;
+  access: { allowed: boolean; reason?: string };
+  stationM: number | null;
+}
+
+// ---------------------------------------------------------------------------
+// frames and small geometry
+// ---------------------------------------------------------------------------
+interface Axis {
+  u: Vec2; // along
+  v: Vec2; // across (away from road)
+}
+function norm(v: Vec2): Vec2 {
+  const L = Math.hypot(v[0], v[1]) || 1;
+  return [v[0] / L, v[1] / L];
+}
+function dot(a: Vec2, b: Vec2): number {
+  return a[0] * b[0] + a[1] * b[1];
+}
+
+/** Candidate axes: along the main road (v away from it), plus the plot's long axis. */
+export function axes(ctx: EnvelopeContext): Axis[] {
+  const out: Axis[] = [];
+  const c = centroid(ctx.plotRing);
+  if (ctx.roadEdges.length) {
+    // longest road edge
+    let best = ctx.roadEdges[0];
+    let bl = -1;
+    for (const e of ctx.roadEdges) {
+      const a = ctx.plotRing[e.edgeIndex];
+      const b = ctx.plotRing[(e.edgeIndex + 1) % ctx.plotRing.length];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L > bl) {
+        bl = L;
+        best = e;
+      }
+    }
+    const a = ctx.plotRing[best.edgeIndex];
+    const b = ctx.plotRing[(best.edgeIndex + 1) % ctx.plotRing.length];
+    const u = norm([b[0] - a[0], b[1] - a[1]]);
+    let v: Vec2 = [-u[1], u[0]];
+    if (dot(v, [c[0] - a[0], c[1] - a[1]]) < 0) v = [-v[0], -v[1]];
+    out.push({ u, v });
+  }
+  // long axis via min-area bounding rectangle over hull edges
+  const hull = convexHull(ctx.plotRing);
+  let bestA = Infinity;
+  let bu: Vec2 = [1, 0];
+  for (let i = 0; i < hull.length; i++) {
+    const p = hull[i];
+    const q = hull[(i + 1) % hull.length];
+    const u = norm([q[0] - p[0], q[1] - p[1]]);
+    const v: Vec2 = [-u[1], u[0]];
+    const us = hull.map((h) => dot(h, u));
+    const vs = hull.map((h) => dot(h, v));
+    const A = (Math.max(...us) - Math.min(...us)) * (Math.max(...vs) - Math.min(...vs));
+    if (A < bestA) {
+      bestA = A;
+      const W = Math.max(...us) - Math.min(...us);
+      const D = Math.max(...vs) - Math.min(...vs);
+      bu = W >= D ? u : v;
+    }
+  }
+  const lv: Vec2 = [-bu[1], bu[0]];
+  if (!out.length || Math.abs(dot(out[0].u, bu)) < 0.985) out.push({ u: bu, v: lv }, { u: lv, v: [-bu[0], -bu[1]] });
+  return out;
+}
+
+export function centroid(r: Ring): Vec2 {
+  let x = 0;
+  let y = 0;
+  for (const p of r) {
+    x += p[0];
+    y += p[1];
+  }
+  return [x / Math.max(1, r.length), y / Math.max(1, r.length)];
+}
+
+function convexHull(pts: Vec2[]): Vec2[] {
+  const p = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.length < 3) return p;
+  const cr = (o: Vec2, a: Vec2, b: Vec2) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const lo: Vec2[] = [];
+  for (const q of p) {
+    while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], q) <= 0) lo.pop();
+    lo.push(q);
+  }
+  const up: Vec2[] = [];
+  for (let i = p.length - 1; i >= 0; i--) {
+    const q = p[i];
+    while (up.length >= 2 && cr(up[up.length - 2], up[up.length - 1], q) <= 0) up.pop();
+    up.push(q);
+  }
+  return lo.slice(0, -1).concat(up.slice(0, -1));
+}
+
+/** Oriented rectangle as a world ring. */
+function orect(c: Vec2, ax: Axis, u0: number, u1: number, v0: number, v1: number): Ring {
+  const P = (uu: number, vv: number): Vec2 => [c[0] + ax.u[0] * uu + ax.v[0] * vv, c[1] + ax.u[1] * uu + ax.v[1] * vv];
+  return [P(u0, v0), P(u1, v0), P(u1, v1), P(u0, v1)];
+}
+
+/** Extent of paths along an axis. */
+function extent(env: RecipeEnv, p: P64, dir: Vec2): [number, number] {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const poly of env.ctx.frame.multi(p)) {
+    for (const q of poly.outer) {
+      const d = dot(q, dir);
+      lo = Math.min(lo, d);
+      hi = Math.max(hi, d);
+    }
+  }
+  return [lo, hi];
+}
+
+/** Keep the part of p in the rear band (furthest along ax.v) with about `target` m². */
+function rearBand(env: RecipeEnv, p: P64, ax: Axis, target: number): P64 {
+  const A = areaM2(p);
+  if (A <= target) return p;
+  const [lo, hi] = extent(env, p, ax.v);
+  const [ulo, uhi] = extent(env, p, ax.u);
+  const o: Vec2 = [0, 0];
+  let a = 0;
+  let b = hi - lo;
+  let best = p;
+  for (let i = 0; i < 18; i++) {
+    const d = (a + b) / 2;
+    const band = env.ctx.frame.ringPaths(orect(o, ax, ulo - 5, uhi + 5, hi - d, hi + 5));
+    const cut = clean(intersect(p, band));
+    if (areaM2(cut) > target) {
+      b = d;
+      best = cut;
+    } else a = d;
+  }
+  return best;
+}
+
+/** Largest z such that fp ⊆ allowed(z) for a regime (bisection, 5 cm). */
+function zMax(env: RecipeEnv, fp: P64, regime: 'ordinary' | 'highrise', H: number, hi = 300): number {
+  const fits = (z: number) => areaM2(difference(fp, sliceAt(env.ctx, z, { regime, buildingHeightM: H, heightPlane: true, setbacks: true }))) < 0.05;
+  if (!fits(3)) return 0;
+  let lo = 3;
+  let top = hi;
+  if (fits(top)) return top;
+  for (let i = 0; i < 16; i++) {
+    const m = (lo + top) / 2;
+    if (fits(m)) lo = m;
+    else top = m;
+  }
+  return lo;
+}
+
+function hasSquare(p: P64, side: number): boolean {
+  return areaM2(offset(p, -side / 2, JoinType.Miter)) > 0.01;
+}
+
+const useOf = (t: BuildingType): Use => (t === 'condo' ? 'residential' : t);
+
+function prismsOf(env: RecipeEnv, fp: P64, z0: number, z1: number, floors: number, use: Use): Prism[] {
+  if (floors <= 0 || z1 <= z0) return [];
+  return env.ctx.frame.multi(fp).map((footprint) => ({ footprint, z0, z1, floors, use, countsGfa: true }));
+}
+
+function siteEls(env: RecipeEnv, kind: SiteElement['kind'], p: P64): SiteElement[] {
+  return env.ctx.frame.multi(clean(p, 0.5)).map((area) => ({ kind, area }));
+}
+
+// ---------------------------------------------------------------------------
+// parking
+// ---------------------------------------------------------------------------
+/** Spaces required for a design with use floor area U and parking area P (circular base solved by iteration). */
+function spacesFor(env: RecipeEnv, useArea: number, parkingArea: number, heightM: number, units: number, rooms: number): number {
+  const base = env.s.interpretations.parkingBaseIncludesParking ? useArea + parkingArea : useArea;
+  return parkingRequired({
+    type: env.type, baseGfa: base, heightM, useArea: { [useOf(env.type)]: useArea }, units, avgUnitM2: env.s.avgUnitM2, rooms,
+  }).required;
+}
+
+function unitsFor(env: RecipeEnv, useArea: number): number {
+  return Math.max(0, Math.floor((useArea * env.s.efficiencyPct) / 100 / env.s.avgUnitM2));
+}
+
+/** Use-area cap from the zoning use test (hotel rooms, office/retail m²). */
+function useCap(env: RecipeEnv): { cap: number; reason?: string } {
+  const row = Math.max(0, ...env.ctx.roadEdges.map((e) => e.road.rowWidth));
+  const fr = Math.max(0, ...frontageByRoad(env.ctx).values());
+  if (env.type === 'condo') return { cap: Infinity };
+  if (env.type === 'hotel') {
+    const t = useTest('hotel', 81, row, fr, env.stationM);
+    if (t.ok) return { cap: Infinity };
+    const gross = (80.4 * env.s.avgUnitM2 * 100) / env.s.efficiencyPct; // checker rounds rooms
+    return { cap: gross, reason: 'Capped at 80 rooms: road < 12 m and no station within 500 m (ข้อ 17(8))' };
+  }
+  const t = useTest(env.type, 1e9, row, fr, env.stationM);
+  if (t.ok) return { cap: Infinity };
+  const cap = t.cap ?? Infinity;
+  return { cap, reason: `Capped at ${cap.toLocaleString('en-US')} m²: ${t.text}` };
+}
+
+// ---------------------------------------------------------------------------
+// schedule
+// ---------------------------------------------------------------------------
+export function schedule(env: RecipeEnv, d: Design): AreaSchedule {
+  const f = env.ctx.frame;
+  let gfa = 0;
+  const byUse: AreaSchedule['gfaByUse'] = {};
+  let cover = newPaths();
+  let h = 0;
+  let floors = 0;
+  for (const b of d.buildings) {
+    h = Math.max(h, b.roofZ);
+    let fl = 0;
+    for (const p of b.prisms) {
+      const a = areaM2(f.paths([p.footprint])) * p.floors;
+      if (p.countsGfa) {
+        gfa += a;
+        byUse[p.use] = (byUse[p.use] ?? 0) + a;
+      }
+      if (p.z1 > 0) cover = union(cover, f.paths([p.footprint]));
+      if (p.z0 >= 0) fl += p.floors;
+    }
+    floors = Math.max(floors, fl);
+  }
+  const coverM2 = areaM2(cover);
+  const permKinds = env.s.interpretations.paversPermeable ? ['permeable', 'pavers'] : ['permeable'];
+  const perm = d.site.filter((e) => permKinds.includes(e.kind)).reduce((s, e) => s + areaM2(f.paths([e.area])), 0);
+  const useArea = (byUse.residential ?? 0) + (byUse.hotel ?? 0) + (byUse.office ?? 0) + (byUse.retail ?? 0);
+  const net = (useArea * env.s.efficiencyPct) / 100;
+  const units = Math.floor(net / env.s.avgUnitM2);
+  const parkingProvided = d.parking.podium + d.parking.surface + d.parking.basement;
+  const req = spacesFor(env, useArea, byUse.parking ?? 0, h, units, units);
+  return {
+    gfaTotal: gfa, gfaByUse: byUse, far: gfa / Math.max(1, env.ctx.plotAreaM2), footprintM2: coverM2,
+    openSpaceM2: env.ctx.plotAreaM2 - coverM2, permeableM2: perm, heightM: h, floors,
+    parkingRequired: req, parkingProvided, accessibleBays: accessibleBays(Math.max(req, parkingProvided)),
+    parkingAreaM2: (byUse.parking ?? 0) + d.parking.surface * env.s.parkingM2PerCar,
+    netM2: net, efficiencyPct: env.s.efficiencyPct, units,
+    unitsLabel: env.type === 'hotel' ? 'keys' : env.type === 'condo' ? 'units' : 'tenancies',
+    eiaUsableM2: net, rainTankM3: rainTankM3(env.s.rainBonusPct, env.ctx.plotAreaM2),
+  };
+}
+
+function concept(env: RecipeEnv, id: ConceptKind, name: string, d: Design | null, reason?: string): Concept {
+  if (!d || !d.buildings.length) {
+    return { id, name, status: 'unavailable', reason: reason ?? 'Nothing fits', design: null, schedule: null, claims: { gfa: 0, heightM: 0, openSpaceM2: 0, parkingProvided: 0 } };
+  }
+  const sc = schedule(env, d);
+  return {
+    id, name, status: 'ok', reason, design: d, schedule: sc,
+    claims: { gfa: sc.gfaTotal, heightM: sc.heightM, openSpaceM2: sc.openSpaceM2, parkingProvided: sc.parkingProvided },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// site layout helpers
+// ---------------------------------------------------------------------------
+/** Surface parking near the road, up to `cars`, inside `open`; returns polygon and cars placed. */
+function surfaceParking(env: RecipeEnv, open: P64, cars: number): { area: P64; cars: number } {
+  if (cars <= 0 || !env.ctx.roadEdges.length || areaM2(open) < 30) return { area: newPaths(), cars: 0 };
+  const f = env.ctx.frame;
+  const lines = env.ctx.roadEdges.map((e) => f.line(e.nearRow));
+  const need = cars * env.s.parkingM2PerCar;
+  let lo = 0;
+  let hi = 200;
+  let best = newPaths();
+  for (let i = 0; i < 16; i++) {
+    const r = (lo + hi) / 2;
+    const cut = clean(intersect(open, bufferLines(lines, r)), 1);
+    if (areaM2(cut) >= need) {
+      hi = r;
+      best = cut;
+    } else lo = r;
+  }
+  if (!best.length) best = clean(intersect(open, bufferLines(lines, hi)), 1);
+  const placed = Math.min(cars, Math.floor(areaM2(best) / env.s.parkingM2PerCar));
+  return { area: best, cars: placed };
+}
+
+/** Fire-truck and ambulance pads inside the fire-road ring, next to the longest building edge. */
+function pads(env: RecipeEnv, building: P64, ring: P64): SiteElement[] {
+  const f = env.ctx.frame;
+  const out: SiteElement[] = [];
+  const polys = f.multi(building);
+  const edges: [Vec2, Vec2, number][] = [];
+  for (const p of polys) {
+    for (let i = 0; i < p.outer.length; i++) {
+      const a = p.outer[i];
+      const b = p.outer[(i + 1) % p.outer.length];
+      edges.push([a, b, Math.hypot(b[0] - a[0], b[1] - a[1])]);
+    }
+  }
+  edges.sort((x, y) => y[2] - x[2]);
+  const want: [SiteElement['kind'], number, number][] = [
+    ['fire-truck-pad', MR33.fireTruckPad[1], MR33.fireTruckPad[0]],
+    ['ambulance-pad', MR33.ambulancePad[1], MR33.ambulancePad[0]],
+  ];
+  const used: P64[] = [];
+  for (const [kind, len, wid] of want) {
+    let placed = false;
+    for (const [a, b, L] of edges) {
+      if (placed || L < len + 1) continue;
+      const u = norm([b[0] - a[0], b[1] - a[1]]);
+      const outN: Vec2 = [u[1], -u[0]]; // CCW outer → right-hand normal points outside
+      for (const t0 of [0.5, 0.25, 0.75, 0.1, 0.9]) {
+        const mid = L * t0;
+        if (mid - len / 2 < 0 || mid + len / 2 > L) continue;
+        const c: Vec2 = [a[0] + u[0] * mid, a[1] + u[1] * mid];
+        const r = orect(c, { u, v: outN }, -len / 2, len / 2, 1.0, 1.0 + wid);
+        const rp = f.ringPaths(r);
+        const outside = areaM2(difference(rp, ring));
+        const overlap = used.reduce((s, q) => s + areaM2(intersect(q, rp)), 0);
+        if (outside < 0.05 && overlap < 0.05) {
+          out.push({ kind, area: { outer: r, holes: [] } });
+          used.push(rp);
+          placed = true;
+          break;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// 1. Sukhumvit Tower (podium + tower)
+// ---------------------------------------------------------------------------
+export function towerRecipe(env: RecipeEnv): Concept {
+  const name = env.type === 'hotel' ? 'Hotel Tower' : env.type === 'office' ? 'Office Tower' : 'Sukhumvit Tower';
+  if (!env.access.allowed) return concept(env, 'tower', name, null, env.access.reason);
+  const { ctx, s } = env;
+  const ground = env.hr.raw.length ? clean(intersect(env.hr.raw[0], ctx.frame.paths(env.hr.envelope.footprint))) : newPaths();
+  if (areaM2(ground) < 150) return concept(env, 'tower', name, null, 'High-rise envelope too small after the 6 m clearance and fire road');
+  const cap = useCap(env);
+  const use = useOf(env.type);
+  let best: { d: Design; gfa: number } | null = null;
+  const H = 300;
+  for (const ax of axes(ctx)) {
+    // Tower plate: rear band of the practical ground footprint, capped by plate size.
+    const prac = clean(opening(ground, s.minPlateWidthM));
+    if (areaM2(prac) < 100) continue;
+    for (const plateTarget of [MAX_PLATE[env.type], MAX_PLATE[env.type] * 0.7]) {
+      let plate = rearBand(env, prac, ax, plateTarget);
+      plate = clean(opening(plate, s.minPlateWidthM));
+      if (areaM2(plate) < 100 || !hasSquare(plate, MR33.roofDeckM + 0.4)) continue;
+      const zTop = zMax(env, plate, 'highrise', H);
+      const podium = ground;
+      const Ap = areaM2(podium);
+      const At = areaM2(plate);
+      const carsPerFloor = Math.max(1, Math.floor(Ap / s.parkingM2PerCar));
+      // closed-form: choose tower floors n, podium parking floors k (ground floor = lobby + parking)
+      let chosen: { n: number; k: number; U: number; P: number; z: number; gfa: number } | null = null;
+      for (let k = 1; k <= 10; k++) {
+        const podH = s.groundFloorM + k * s.parkingFloorM;
+        const nMax = Math.floor((zTop - podH) / s.upperFloorM + 1e-9);
+        for (let n = nMax; n >= 1; n--) {
+          const U = Math.min(At * n, cap.cap);
+          const P = Ap * k + (Ap - LOBBY_M2);
+          const gfa = U + P + LOBBY_M2;
+          if (gfa > env.farTotal) continue;
+          const units = unitsFor(env, U);
+          const need = spacesFor(env, U, P, podH + n * s.upperFloorM, units, units);
+          const have = carsPerFloor * k + Math.floor((Ap - LOBBY_M2) / s.parkingM2PerCar);
+          if (have >= need) {
+            if (!chosen || U > chosen.U + 0.5) chosen = { n, k, U, P, z: podH + n * s.upperFloorM, gfa };
+            break;
+          }
+        }
+      }
+      if (!chosen) continue;
+      const { n, k, U } = chosen;
+      const nUse = U < At * n ? Math.max(1, Math.floor(U / At + 1e-9)) : n;
+      const podH = s.groundFloorM + k * s.parkingFloorM;
+      const z = podH + nUse * s.upperFloorM;
+      const prisms: Prism[] = [
+        ...prismsOf(env, podium, 0, s.groundFloorM, 1, 'lobby'),
+        ...prismsOf(env, podium, s.groundFloorM, podH, k, 'parking'),
+        ...prismsOf(env, plate, podH, z, nUse, use),
+      ];
+      // roof deck: 10 × 10 square inside the top plate
+      const core = ctx.frame.multi(offset(plate, -(MR33.roofDeckM / 2 + 0.2), JoinType.Miter))[0];
+      const dc = core ? centroid(core.outer) : centroid(ctx.plotRing);
+      const deck = orect(dc, ax, -5.1, 5.1, -5.1, 5.1);
+      const bldg: DesignBuilding = { id: 'tower', regime: 'highrise', prisms, roofDeck: deck, roofZ: z, topZ: z + 1.5 };
+      const ringP = clean(difference(intersect(offset(podium, MR33.fireRoadM, JoinType.Miter), ctx.plot), podium), 0.5);
+      const perm = clean(difference(difference(ctx.plot, podium), ringP), 0.5);
+      const site: SiteElement[] = [...siteEls(env, 'fire-road', ringP), ...siteEls(env, 'permeable', perm), ...pads(env, podium, ringP)];
+      const cars = carsPerFloor * k + Math.floor((Ap - LOBBY_M2) / s.parkingM2PerCar);
+      const d: Design = { buildings: [bldg], site, parking: { podium: cars, surface: 0, basement: 0 } };
+      const gfa = Math.min(U, At * nUse) + Ap * (k + 1);
+      if (!best || gfa > best.gfa) best = { d, gfa };
+    }
+  }
+  if (!best) return concept(env, 'tower', name, null, 'No tower plate ≥ ' + s.minPlateWidthM + ' m wide with a 10 × 10 m roof deck fits under the height plane');
+  return concept(env, 'tower', name, best.d, cap.reason);
+}
+
+// ---------------------------------------------------------------------------
+// 2–3. Low-rise single block and split cluster (< 23 m, < 10,000 m² each)
+// ---------------------------------------------------------------------------
+function lowriseFloors(env: RecipeEnv): number[] {
+  return floorTops(env.s, HIGHRISE_HEIGHT_M - 0.01, 40);
+}
+
+interface LowBlock {
+  fp: P64;
+  floors: number;
+  H: number;
+}
+
+/** Open-space + permeable compatible footprint area for given total GFA → cap. */
+function lowFootprintCap(env: RecipeEnv, gfaGuess: number, largest: number): number {
+  const req = requiredOpenSpaceM2(env.type, env.ctx.plotAreaM2, gfaGuess, largest).required;
+  return env.ctx.plotAreaM2 - req;
+}
+
+function buildLow(env: RecipeEnv, blocks: LowBlock[], id: ConceptKind, name: string, extraReason?: string): Concept {
+  const { ctx, s } = env;
+  const use = useOf(env.type);
+  const cap = useCap(env);
+  let footAll = newPaths();
+  for (const b of blocks) footAll = union(footAll, b.fp);
+  const open = clean(difference(ctx.plot, footAll), 1);
+  const openM2 = ctx.plotAreaM2 - areaM2(footAll);
+  // Use area per block, parking: surface first (≤ half of open space minus walkway), then ground-floor parking in blocks.
+  let totalGfa = 0;
+  let maxH = 0;
+  for (const b of blocks) {
+    const A = areaM2(b.fp);
+    totalGfa += A * b.floors;
+    maxH = Math.max(maxH, b.H);
+  }
+  const gfaUse = Math.min(totalGfa, cap.cap);
+  const units = unitsFor(env, gfaUse);
+  let need = spacesFor(env, gfaUse, 0, maxH, units, units);
+  const pavedBudget = Math.max(0, 0.47 * openM2);
+  const surfCars = Math.min(need, Math.floor(pavedBudget / s.parkingM2PerCar));
+  const surf = surfaceParking(env, open, surfCars);
+  // Allocate ground-floor parking per block until supply meets the (circular, #18) requirement.
+  const As = blocks.map((b) => areaM2(b.fp));
+  const cpf = As.map((A) => Math.floor(A / s.parkingM2PerCar));
+  const ks = blocks.map(() => 0);
+  for (let it = 0; it < 60; it++) {
+    const useA = Math.min(cap.cap, blocks.reduce((t, b, i) => t + As[i] * (b.floors - ks[i]), 0));
+    const parkA = blocks.reduce((t, _b, i) => t + As[i] * ks[i], 0);
+    const u = unitsFor(env, useA);
+    const req = spacesFor(env, useA, parkA, maxH, u, u);
+    const have = surf.cars + ks.reduce((t, k, i) => t + k * cpf[i], 0);
+    if (have >= req) break;
+    let bi = -1;
+    for (let i = 0; i < blocks.length; i++) if (ks[i] < blocks[i].floors - 1 && cpf[i] > 0 && (bi < 0 || cpf[i] > cpf[bi])) bi = i;
+    if (bi < 0) break;
+    ks[bi]++;
+  }
+  const buildings: DesignBuilding[] = [];
+  let parkPodium = 0;
+  let useLeft = gfaUse;
+  for (let i = 0; i < blocks.length; i++) {
+    const b = blocks[i];
+    const A = As[i];
+    const tops = lowriseFloors(env).slice(0, b.floors);
+    const k = ks[i];
+    parkPodium += k * cpf[i];
+    const usefl = b.floors - k;
+    const fullUse = A * usefl;
+    const take = Math.min(fullUse, useLeft);
+    useLeft -= take;
+    const nUse = Math.max(0, Math.min(usefl, take < fullUse ? Math.floor(take / A + 1e-9) : usefl));
+    const zP = k ? tops[k - 1] : 0;
+    const zU = nUse ? tops[k + nUse - 1] : zP;
+    const prisms: Prism[] = [...prismsOf(env, b.fp, 0, zP, k, 'parking'), ...prismsOf(env, b.fp, zP, zU, nUse, use)];
+    if (!prisms.length) continue;
+    buildings.push({ id: blocks.length > 1 ? `block-${i + 1}` : 'block', regime: 'ordinary', prisms, roofZ: zU, topZ: zU });
+  }
+  // recompute requirement with the parking floors now counted in the base (#18)
+  const parkArea = parkPodium * s.parkingM2PerCar;
+  need = spacesFor(env, gfaUse - Math.max(0, useLeft), parkArea, maxH, units, units);
+  const walk = needsRearWalkway(env.type) ? REAR_WALKWAY_M : 0;
+  void walk;
+  const perm = clean(difference(open, surf.area), 0.5);
+  const site: SiteElement[] = [...siteEls(env, 'surface-parking', surf.area), ...siteEls(env, 'permeable', perm)];
+  const d: Design = { buildings, site, parking: { podium: parkPodium, surface: surf.cars, basement: 0 } };
+  const c = concept(env, id, name, d, [cap.reason, extraReason].filter(Boolean).join(' · ') || undefined);
+  if (c.schedule && c.schedule.parkingProvided < c.schedule.parkingRequired) {
+    c.reason = [c.reason, `Parking short by ${c.schedule.parkingRequired - c.schedule.parkingProvided}`].filter(Boolean).join(' · ');
+  }
+  void need;
+  return c;
+}
+
+/** Shrink fp by inward offsets until area ≤ target (and opening keeps it practical). */
+function shrinkTo(fp: P64, target: number, minW: number): P64 {
+  if (areaM2(fp) <= target) return fp;
+  let lo = 0;
+  let hi = 40;
+  let best = newPaths();
+  for (let i = 0; i < 18; i++) {
+    const m = (lo + hi) / 2;
+    const c = clean(opening(offset(fp, -m, JoinType.Miter), minW));
+    if (areaM2(c) <= target) {
+      hi = m;
+      best = c;
+    } else lo = m;
+  }
+  return best;
+}
+
+export function lowriseBlockRecipe(env: RecipeEnv): Concept {
+  const tops = lowriseFloors(env);
+  const top = env.ord.raw[Math.min(env.ord.raw.length, tops.length) - 1];
+  if (!top) return concept(env, 'lowrise-block', 'Low-Rise Single Block', null, 'No buildable area under 23 m');
+  const n = Math.min(env.ord.raw.length, tops.length);
+  const H = tops[n - 1];
+  let fp = clean(opening(top, env.s.minPlateWidthM));
+  if (areaM2(fp) < 50) return concept(env, 'lowrise-block', 'Low-Rise Single Block', null, `No floor plate ≥ ${env.s.minPlateWidthM} m wide fits`);
+  // permeable budget: footprint ≤ cap, and ≥ 50% of open space permeable leaves room for surface parking
+  const capArea = Math.min(lowFootprintCap(env, Math.min(env.farTotal, ORD_MAX), areaM2(fp)), ORD_MAX / n, env.farTotal / n);
+  fp = shrinkTo(fp, capArea, env.s.minPlateWidthM);
+  if (areaM2(fp) < 50) return concept(env, 'lowrise-block', 'Low-Rise Single Block', null, 'Open-space cap leaves no practical plate');
+  return buildLow(env, [{ fp, floors: n, H }], 'lowrise-block', 'Low-Rise Single Block');
+}
+
+export function lowriseClusterRecipe(env: RecipeEnv): Concept {
+  const name = 'Low-Rise Split Cluster';
+  const tops = lowriseFloors(env);
+  const nFull = Math.min(env.ord.raw.length, tops.length);
+  if (!nFull) return concept(env, 'lowrise-cluster', name, null, 'No buildable area under 23 m');
+  // Try full height first; on tight plots fall back to blocks ≤ 9 m (4 m gap, MR 55 ข้อ 48).
+  const nLow = tops.filter((z) => z <= 9 + 1e-9).length;
+  const tries = [nFull, ...(nLow > 0 && nLow < nFull ? [nLow] : [])];
+  let lastGap = 6;
+  for (const n of tries) {
+    const c = clusterAt(env, n, tops[n - 1]);
+    if (c.ok) return c.ok;
+    lastGap = c.gap;
+  }
+  return concept(env, 'lowrise-cluster', name, null, `Plot too small to split into two blocks ≥ ${env.s.minPlateWidthM} m wide with a ${lastGap} m gap`);
+}
+
+function clusterAt(env: RecipeEnv, n: number, H: number): { ok: Concept | null; gap: number } {
+  const name = 'Low-Rise Split Cluster';
+  const top = env.ord.raw[n - 1];
+  const gap = buildingSpacingM(H, H) + 0.1;
+  const base = clean(opening(top, env.s.minPlateWidthM));
+  const capArea = Math.min(lowFootprintCap(env, env.farTotal, areaM2(base)), env.farTotal / n);
+  let bestC: Concept | null = null;
+  for (const ax of axes(env.ctx)) {
+    const [ulo, uhi] = extent(env, base, ax.u);
+    const len = uhi - ulo;
+    const total = Math.min(areaM2(base), capArea) * n;
+    const N = Math.max(2, Math.ceil(total / ORD_MAX));
+    if (len < N * env.s.minPlateWidthM + (N - 1) * gap) continue;
+    let cut = base;
+    for (let i = 1; i < N; i++) {
+      const uc = ulo + (len * i) / N;
+      cut = difference(cut, env.ctx.frame.ringPaths(orect([0, 0], ax, uc - gap / 2, uc + gap / 2, -1e5, 1e5)));
+    }
+    const parts = env.ctx.frame.multi(clean(opening(cut, env.s.minPlateWidthM), 50)).map((p) => env.ctx.frame.polygonPaths(p));
+    if (parts.length < 2) continue;
+    const sumA = parts.reduce((s, p) => s + areaM2(p), 0);
+    const scale = Math.min(1, capArea / sumA);
+    const blocks: LowBlock[] = parts.map((p) => {
+      const target = Math.min(areaM2(p) * scale, ORD_MAX / n);
+      return { fp: shrinkTo(p, target, env.s.minPlateWidthM), floors: n, H };
+    }).filter((b) => areaM2(b.fp) >= 50);
+    if (blocks.length < 2) continue;
+    const c = buildLow(env, blocks, 'lowrise-cluster', name, n < 8 && H <= 9 ? 'Blocks kept ≤ 9 m so a 4 m gap is enough (MR 55 ข้อ 48)' : undefined);
+    if (c.status === 'ok' && (!bestC || (c.schedule!.gfaTotal > (bestC.schedule?.gfaTotal ?? 0)))) bestC = c;
+  }
+  return { ok: bestC, gap };
+}
+
+// ---------------------------------------------------------------------------
+// 4. Shophouse row (retail)
+// ---------------------------------------------------------------------------
+export function shophouseRecipe(env: RecipeEnv, unitLimit = Infinity): Concept {
+  const name = 'Shophouse Row';
+  const { ctx } = env;
+  if (!ctx.roadEdges.length) return concept(env, 'shophouse-row', name, null, 'Shophouses need a road frontage');
+  const f = ctx.frame;
+  // Storeys: up to 4, limited by the height plane at the front of the row.
+  const e0 = ctx.roadEdges[0];
+  const sb0 = roadSetback(e0.widthUsed);
+  const frontToFar = sb0.datum === 'row' ? sb0.distanceM + e0.widthUsed : sb0.distanceM + e0.widthUsed / 2;
+  const hAllowed = HEIGHT_PLANE_RATIO * frontToFar - 0.1;
+  let storeys = 4;
+  while (storeys > 1 && SHOPHOUSE_GROUND_MIN_M + (storeys - 1) * SHOPHOUSE_UPPER_MIN_M > hAllowed) storeys--;
+  const H = SHOPHOUSE_GROUND_MIN_M + (storeys - 1) * SHOPHOUSE_UPPER_MIN_M;
+  const side = sideRearInsetM(H, H) + 0.05; // walls with openings: 3 m above 9 m (Ord. 54)
+  const buildable = clean(difference(difference(ctx.plot, ctx.setbackCut), bufferLines(ctx.boundaryEdges.map((e) => f.line(e)), side)), 0.5);
+  const prisms: Prism[] = [];
+  let units = 0;
+  const lanes: P64[] = [];
+  const courts: P64[] = [];
+  let row = newPaths();
+  for (const e of ctx.roadEdges) {
+    const a = ctx.plotRing[e.edgeIndex];
+    const b = ctx.plotRing[(e.edgeIndex + 1) % ctx.plotRing.length];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (L < SHOPHOUSE.minUnitWidthM * 2) continue;
+    const u = norm([b[0] - a[0], b[1] - a[1]]);
+    let v: Vec2 = [-u[1], u[0]];
+    const c = centroid(ctx.plotRing);
+    if (dot(v, [c[0] - a[0], c[1] - a[1]]) < 0) v = [-v[0], -v[1]];
+    const ax = { u, v };
+    // start at the setback line: distance from ROW line to setback line
+    const sb = roadSetback(e.widthUsed);
+    const start = sb.datum === 'row' ? sb.distanceM : Math.max(0, sb.distanceM - e.widthUsed / 2);
+    // depth available: until buildable ends, leaving the 3 m rear space
+    let depth = SHOPHOUSE.maxDepthM;
+    while (depth >= 8) {
+      const test = f.ringPaths(orect(a, ax, 0, L, start, start + depth + SHOPHOUSE.rearSpaceM));
+      const inside = areaM2(intersect(test, buildable)) / areaM2(test);
+      if (inside > 0.6) break;
+      depth -= 2;
+    }
+    if (depth < 8) continue;
+    // units of 4 m, rows ≤ 10 units / 40 m, then a 4 m break
+    let s0 = 0;
+    while (s0 + SHOPHOUSE.minUnitWidthM <= L) {
+      const nRow = Math.min(SHOPHOUSE.maxUnitsPerRow, Math.floor((L - s0) / SHOPHOUSE.minUnitWidthM));
+      if (nRow < 2) break;
+      for (let i = 0; i < nRow && units < unitLimit; i++) {
+        const u0 = s0 + i * SHOPHOUSE.minUnitWidthM;
+        let unit = clean(intersect(f.ringPaths(orect(a, ax, u0, u0 + SHOPHOUSE.minUnitWidthM, start, start + depth)), buildable), 0.5);
+        if (areaM2(unit) < 0.8 * SHOPHOUSE.minUnitWidthM * 8) continue;
+        if (depth > SHOPHOUSE.lightCourtDepthM) {
+          // uncovered light court between 12 and 16 m deep, ≥ 10% of the unit's ground floor, 1 m side link kept
+          const courtDepth = Math.max(1.5, Math.min(4, (0.1 * areaM2(unit)) / (SHOPHOUSE.minUnitWidthM - 1)));
+          const court = f.ringPaths(orect(a, ax, u0 + 1, u0 + SHOPHOUSE.minUnitWidthM, start + 12, start + 12 + courtDepth));
+          courts.push(court);
+          unit = clean(difference(unit, court), 0.5);
+        }
+        // one connected piece per unit (keep the largest)
+        const pieces = f.multi(unit);
+        if (pieces.length > 1) {
+          pieces.sort((x, y) => areaM2(f.polygonPaths(y)) - areaM2(f.polygonPaths(x)));
+          unit = f.polygonPaths(pieces[0]);
+        }
+        prisms.push(...prismsOf(env, unit, 0, SHOPHOUSE_GROUND_MIN_M, 1, 'retail'));
+        if (storeys > 1) prisms.push(...prismsOf(env, unit, SHOPHOUSE_GROUND_MIN_M, H, storeys - 1, 'residential'));
+        row = union(row, unit);
+        units++;
+      }
+      lanes.push(clean(intersect(f.ringPaths(orect(a, ax, s0, s0 + nRow * SHOPHOUSE.minUnitWidthM, start + depth, start + depth + SHOPHOUSE.rearSpaceM)), ctx.plot), 0.5));
+      s0 += nRow * SHOPHOUSE.minUnitWidthM + SHOPHOUSE.rowGapM;
+    }
+    break; // one frontage keeps rows clear of each other
+  }
+  if (!units) return concept(env, 'shophouse-row', name, null, 'No straight frontage ≥ 8 m with 8 m depth after setbacks');
+  const lane = lanes.reduce((s, p) => union(s, p), newPaths());
+  const open = clean(difference(difference(ctx.plot, row), lane), 0.5);
+  const rowGfa = areaM2(row) * storeys;
+  const need = shophouseParking(units, Array(units).fill(rowGfa / Math.max(1, units)), rowGfa, H);
+  const openM2 = ctx.plotAreaM2 - areaM2(row);
+  const surf = surfaceParking(env, open, Math.min(need, Math.floor((0.47 * openM2 - areaM2(lane)) / env.s.parkingM2PerCar)));
+  const perm = clean(difference(open, surf.area), 0.5);
+  const site: SiteElement[] = [
+    ...siteEls(env, 'rear-lane', lane),
+    ...courts.flatMap((c) => siteEls(env, 'light-court', intersect(c, ctx.plot))),
+    ...siteEls(env, 'surface-parking', surf.area),
+    ...siteEls(env, 'permeable', perm),
+  ];
+  const d: Design = { buildings: [{ id: 'row', regime: 'ordinary', prisms, roofZ: H, topZ: H }], site, parking: { podium: 0, surface: surf.cars, basement: 0 } };
+  const c = concept(env, 'shophouse-row', name, d, `${units} units × 4 m, ${storeys} storeys (shop + ${storeys - 1} floors living)`);
+  if (c.schedule && c.schedule.parkingProvided < need && surf.cars >= 1) {
+    const perUnit = need / Math.max(1, units);
+    const lim = Math.floor(surf.cars / perUnit);
+    if (lim >= 1 && lim < units) return shophouseRecipe(env, lim); // fewer units so every unit has its spaces
+  }
+  if (c.schedule) {
+    c.schedule.parkingRequired = need;
+    c.schedule.accessibleBays = accessibleBays(Math.max(need, c.schedule.parkingProvided));
+    if (c.schedule.parkingProvided < need) c.reason += ` · Parking short by ${need - c.schedule.parkingProvided}`;
+  }
+  return c;
+}
+
+// ---------------------------------------------------------------------------
+// 5. Low-rise retail block (zoning cap on business area)
+// ---------------------------------------------------------------------------
+export function retailBlockRecipe(env: RecipeEnv): Concept {
+  let c = lowriseBlockRecipe(env);
+  if (c.status !== 'ok' && env.s.minPlateWidthM > 12) {
+    c = lowriseBlockRecipe({ ...env, s: { ...env.s, minPlateWidthM: 12 } });
+    if (c.status === 'ok') c.reason = [c.reason, `Plates narrower than your ${env.s.minPlateWidthM} m retail minimum (12 m used)`].filter(Boolean).join(' · ');
+  }
+  return { ...c, id: 'retail-block', name: 'Low-Rise Retail Block' };
+}
+
+// ---------------------------------------------------------------------------
+export function runRecipes(env: RecipeEnv): Concept[] {
+  if (env.type === 'retail') return [shophouseRecipe(env), retailBlockRecipe(env)];
+  return [towerRecipe(env), lowriseBlockRecipe(env), lowriseClusterRecipe(env)];
+}
+
+export type { Polygon };
