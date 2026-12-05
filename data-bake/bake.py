@@ -10,9 +10,14 @@ Coordinate frame: WORLD metres, x = UTM47N E - 668000, y = UTM47N N - 1520800.
 All baked coordinates are rounded to 0.1 m.  Geometry is storefront-simple GeoJSON
 (no CRS object) so the browser loader stays tiny.
 
-Run:  python3 data-bake/bake.py [--osm] [--refresh]
-      --osm      attempt OSM Overpass gap-fill (skipped and noted on failure)
+Run:  python3 data-bake/bake.py [--no-osm] [--refresh]
+      --no-osm   skip the OpenStreetMap gap-fill (it runs by default)
       --refresh  ignore data-bake/cache and re-query the live CPUD services
+
+OSM data comes from Geofabrik's direct Thailand extract
+(https://download.geofabrik.de/asia/thailand-latest.osm.pbf), cached under
+data-bake/cache/ and parsed locally with pyosmium.  No Overpass endpoint is
+used, so the bake does not depend on a flaky HTTP mirror.
 """
 
 from __future__ import annotations
@@ -22,7 +27,10 @@ import gzip
 import hashlib
 import json
 import math
+import os
 import re
+import shutil
+import subprocess
 import sys
 import time
 import urllib.parse
@@ -43,7 +51,10 @@ TILE_SIZE = 250.0
 BUFFER = 300.0
 
 CPUD = "https://cpudgiapp.bangkok.go.th/arcgis/rest/services"
-OSM_MIRROR = "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
+GEOFABRIK_PBF_URL = "https://download.geofabrik.de/asia/thailand-latest.osm.pbf"
+OSM_PBF = CACHE / "thailand-latest.osm.pbf"
+OSM_EXTRACT = CACHE / "osm-y10.json"
+OSM_EXTRACTOR = ROOT / "data-bake" / "osm_extract.py"
 
 UA = "Sightline-bake/1.0 (static site data)"
 
@@ -661,70 +672,473 @@ def romanise(name_th: str | None) -> str:
 # ---------------------------------------------------------------------------
 
 
-def line_polygon_width(px, py, dx, dy, poly) -> float | None:
-    """Length of the line (p + t·d) inside a polygon, via boundary crossings."""
-    ts = []
-    for ring in [poly["outer"]] + poly.get("holes", []):
-        for i in range(len(ring)):
-            ax, ay = ring[i]
-            bx, by = ring[(i + 1) % len(ring)]
-            ex, ey = bx - ax, by - ay
-            den = dx * ey - dy * ex
-            if abs(den) < 1e-12:
-                continue
-            t = ((ax - px) * ey - (ay - py) * ex) / den
-            u = ((ax - px) * dy - (ay - py) * dx) / den
-            if -1e-9 <= u <= 1 + 1e-9:
-                ts.append(t)
-    if len(ts) < 2:
-        return None
-    ts.sort()
-    # use extreme crossings; for a convex corridor this is the width
-    width = ts[-1] - ts[0]
-    return width if 1.5 < width < 90 else None
+class RoadBoundaryIndex:
+    """Spatial index of road-area boundary edges for fast perpendicular widths.
+
+    The CPUD road-area layer has a handful of enormous multipolygons (up to ~1 M
+    vertices), so testing whole polygons per sample is hopeless.  Edges are
+    bucketed into 10 m cells; a ray walks only the cells it crosses and tests the
+    edges there.  Width is the distance between the nearest crossing on each side
+    of the centreline: the local corridor, not an intersection diagonal.
+    """
+
+    def __init__(self, polys, cell: float = 10.0):
+        self.cell = cell
+        self.grid: dict[tuple[int, int], list[int]] = {}
+        self.edges: list[tuple[float, float, float, float]] = []
+        for poly in polys:
+            for ring in [poly["outer"]] + poly.get("holes", []):
+                n = len(ring)
+                for i in range(n):
+                    a = ring[i]
+                    b = ring[(i + 1) % n]
+                    self._add_edge(a, b)
+
+    def _add_edge(self, a, b):
+        idx = len(self.edges)
+        self.edges.append((a[0], a[1], b[0], b[1]))
+        cell = self.cell
+        x0, x1 = (a[0], b[0]) if a[0] <= b[0] else (b[0], a[0])
+        y0, y1 = (a[1], b[1]) if a[1] <= b[1] else (b[1], a[1])
+        for ix in range(math.floor(x0 / cell), math.floor(x1 / cell) + 1):
+            for iy in range(math.floor(y0 / cell), math.floor(y1 / cell) + 1):
+                self.grid.setdefault((ix, iy), []).append(idx)
+
+    def width_at(self, px: float, py: float, nx: float, ny: float, max_len: float = 60.0) -> float | None:
+        cell = self.cell
+        ts: list[float] = []
+        for sign in (1.0, -1.0):
+            seen: set[int] = set()
+            x, y = px, py
+            ddx, ddy = nx * sign, ny * sign
+            ix, iy = math.floor(x / cell), math.floor(y / cell)
+            travelled = 0.0
+            while travelled <= max_len:
+                for ei in self.grid.get((ix, iy), ()):  # type: ignore[arg-type]
+                    if ei in seen:
+                        continue
+                    seen.add(ei)
+                    ax, ay, bx, by = self.edges[ei]
+                    ex, ey = bx - ax, by - ay
+                    den = nx * ey - ny * ex
+                    if abs(den) < 1e-12:
+                        continue
+                    t = ((ax - px) * ey - (ay - py) * ex) / den
+                    u = ((ax - px) * ny - (ay - py) * nx) / den
+                    if -1e-9 <= u <= 1 + 1e-9 and abs(t) <= max_len + 1e-6:
+                        if (t > 1e-6) if sign > 0 else (t < -1e-6):
+                            ts.append(t)
+                if ddx > 0:
+                    tx = ((ix + 1) * cell - x) / ddx
+                elif ddx < 0:
+                    tx = (ix * cell - x) / ddx
+                else:
+                    tx = math.inf
+                if ddy > 0:
+                    ty = ((iy + 1) * cell - y) / ddy
+                elif ddy < 0:
+                    ty = (iy * cell - y) / ddy
+                else:
+                    ty = math.inf
+                step = min(tx, ty)
+                if not math.isfinite(step) or step <= 0:
+                    break
+                x += ddx * (step + 1e-7)
+                y += ddy * (step + 1e-7)
+                travelled += step
+                ix, iy = math.floor(x / cell), math.floor(y / cell)
+        pos = [t for t in ts if t > 0]
+        neg = [t for t in ts if t < 0]
+        if not pos or not neg:
+            return None
+        width = min(pos) - max(neg)
+        return width if 1.5 < width < 90 else None
 
 
-def measure_road_width(road_pts, road_areas, fallback: float | None) -> float | None:
-    """road_areas is a list of (bbox, polygon) pairs (bbox precomputed once)."""
-    samples = []
+def measure_road_width(road_pts, edge_index: "RoadBoundaryIndex", fallback: float | None) -> float | None:
+    """Median road width from cross-sections along the interior of the centreline.
+
+    Intersections are the enemy of a single perpendicular measurement: the line
+    crosses the main road and reads its full diagonal as "flare".  We sample a
+    bounded set of cross-sections spread along the middle of the centreline
+    (away from junction ends), take the local corridor width at each, then take
+    the median across the whole road and trim residual flare outliers around
+    that median.  Narrow unnamed residential alleys are clamped to a sensible
+    public-road range instead of collapsing to a sliver.
+    """
     total = 0.0
+    seg_lens = []
     for i in range(len(road_pts) - 1):
-        total += math.hypot(road_pts[i + 1][0] - road_pts[i][0], road_pts[i + 1][1] - road_pts[i][1])
+        seg = math.hypot(road_pts[i + 1][0] - road_pts[i][0], road_pts[i + 1][1] - road_pts[i][1])
+        seg_lens.append(seg)
+        total += seg
     if total <= 0:
         return fallback
-    for frac in (0.2, 0.4, 0.6, 0.8):
-        target = total * frac
-        acc = 0.0
-        best = None
-        for i in range(len(road_pts) - 1):
-            a, b = road_pts[i], road_pts[i + 1]
-            seg = math.hypot(b[0] - a[0], b[1] - a[1])
-            if acc + seg >= target:
-                t = (target - acc) / seg if seg else 0
-                best = (
-                    a[0] + t * (b[0] - a[0]),
-                    a[1] + t * (b[1] - a[1]),
-                    (b[0] - a[0]) / seg if seg else 1.0,
-                    (b[1] - a[1]) / seg if seg else 0.0,
-                )
-                break
-            acc += seg
-        if not best:
-            continue
-        px, py, ux, uy = best
-        nx, ny = -uy, ux
-        local = []
-        for (ox0, oy0, ox1, oy1), poly in road_areas:
-            if not (ox0 - 2 <= px <= ox1 + 2 and oy0 - 2 <= py <= oy1 + 2):
+
+    # Sample 12–88% of the centreline: the first/last 12% sits in junction
+    # flares.  Cap the count so a 160-point arterial stays cheap; 28 sections
+    # is plenty for a median.
+    n = max(3, min(28, int(total / 12.0) + 3))
+    samples = []
+    acc = 0.0
+    t_at = [total * (0.12 + 0.76 * (k + 0.5) / n) for k in range(n)]
+    ti = 0
+    for i, seg in enumerate(seg_lens):
+        while ti < n and t_at[ti] <= acc + seg:
+            if seg > 0:
+                ux, uy = (road_pts[i + 1][0] - road_pts[i][0]) / seg, (road_pts[i + 1][1] - road_pts[i][1]) / seg
+                samples.append((road_pts[i][0] + ux * (t_at[ti] - acc), road_pts[i][1] + uy * (t_at[ti] - acc), -uy, ux))
+            ti += 1
+        acc += seg
+    if not samples:
+        return fallback
+
+    widths = []
+    for px, py, nx, ny in samples:
+        w = edge_index.width_at(px, py, nx, ny)
+        if w is not None:
+            widths.append(w)
+    if not widths:
+        return fallback
+
+    widths.sort()
+    median = widths[len(widths) // 2]
+    # Drop intersection flares that survived the local-corridor measurement,
+    # then re-measure.  A genuine road cannot be more than ~1.8× its median.
+    trimmed = [w for w in widths if 0.5 * median <= w <= 1.8 * median] or widths
+    median = trimmed[len(trimmed) // 2]
+    # Sanity bounds: a public soi is at least 2 m and a measured ROW beyond
+    # 60 m is an intersection artefact, not a road.
+    return max(2.0, min(40.0, median))
+
+
+# ---------------------------------------------------------------------------
+# OSM (Geofabrik Thailand extract, parsed locally with pyosmium)
+# ---------------------------------------------------------------------------
+
+THAI_RE = re.compile(r"[\u0e00-\u0e7f]")
+
+
+def y10_lonlat_bbox() -> tuple[float, float, float, float]:
+    """Union bounding box of all Y.10 sub-zones plus the 300 m buffer, in WGS84."""
+    src = CACHED_GIS / "y10_zones_2556.geojson"
+    with src.open("r", encoding="utf-8") as fh:
+        fj = json.load(fh)
+    xs: list[float] = []
+    ys: list[float] = []
+
+    def walk(c):
+        if isinstance(c[0], (int, float)):
+            xs.append(float(c[0]))
+            ys.append(float(c[1]))
+        else:
+            for q in c:
+                walk(q)
+
+    for feat in fj["features"]:
+        geom = feat.get("geometry")
+        if geom and geom.get("coordinates"):
+            walk(geom["coordinates"])
+    if not xs:
+        raise RuntimeError("no Y.10 zone coordinates for the OSM bbox")
+    cy = (min(ys) + max(ys)) / 2
+    pad_ns = BUFFER / 110574.0
+    pad_ew = BUFFER / (111320.0 * math.cos(math.radians(cy)))
+    return (min(xs) - pad_ew, min(ys) - pad_ns, max(xs) + pad_ew, max(ys) + pad_ns)
+
+
+def find_uv() -> str | None:
+    uv = shutil.which("uv")
+    if uv:
+        return uv
+    local = Path.home() / ".local" / "bin" / "uv"
+    return str(local) if local.exists() else None
+
+
+def download_osm_pbf() -> None:
+    """Fetch the Geofabrik Thailand extract once, atomically, with curl if present."""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    part = OSM_PBF.with_name(OSM_PBF.name + ".part")
+    if part.exists():
+        part.unlink()
+    print(f"  downloading {GEOFABRIK_PBF_URL}")
+    curl = shutil.which("curl")
+    if curl:
+        subprocess.run(
+            [curl, "-fL", "--retry", "3", "--connect-timeout", "30", "-o", str(part), GEOFABRIK_PBF_URL],
+            check=True,
+        )
+    else:  # pragma: no cover - curl is present in the bake environment
+        urllib.request.urlretrieve(GEOFABRIK_PBF_URL, part)
+    if part.stat().st_size < 100_000_000:
+        raise RuntimeError(f"OSM PBF download looks truncated ({part.stat().st_size} bytes)")
+    os.replace(part, OSM_PBF)
+
+
+def ensure_osm_extract(refresh: bool = False) -> dict:
+    """Return the cached pyosmium extract, building it from the PBF when needed."""
+    if OSM_EXTRACT.exists() and not refresh:
+        with OSM_EXTRACT.open("r", encoding="utf-8") as fh:
+            return json.load(fh)
+    if not OSM_PBF.exists() or OSM_PBF.stat().st_size < 100_000_000:
+        download_osm_pbf()
+    uv = find_uv()
+    if not uv:
+        raise RuntimeError("uv not found: cannot run the pyosmium extractor")
+    w, s, e, n = y10_lonlat_bbox()
+    cmd = [
+        uv, "run", "--with", "osmium", "python3", str(OSM_EXTRACTOR),
+        "--pbf", str(OSM_PBF), "--out", str(OSM_EXTRACT),
+        "--bbox", f"{w:.6f}", f"{s:.6f}", f"{e:.6f}", f"{n:.6f}",
+    ]
+    print(f"  pyosmium extract: {OSM_PBF.name} → {OSM_EXTRACT.name}")
+    subprocess.run(cmd, check=True)
+    with OSM_EXTRACT.open("r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def best_covering_building(ring, building_grid, cell=50):
+    """Best OSM building covering `ring`: (record, covered fraction)."""
+    x0, y0, x1, y1 = bbox_of(ring)
+    cands = []
+    seen = set()
+    for ix in range(math.floor(x0 / cell), math.floor(x1 / cell) + 1):
+        for iy in range(math.floor(y0 / cell), math.floor(y1 / cell) + 1):
+            for b in building_grid.get((ix, iy), []):
+                if id(b) in seen:
+                    continue
+                seen.add(id(b))
+                cands.append(b)
+    if not cands:
+        return None, 0.0
+    pts = []
+    for ix in range(5):
+        for iy in range(5):
+            px = x0 + (ix + 0.5) / 5 * (x1 - x0)
+            py = y0 + (iy + 0.5) / 5 * (y1 - y0)
+            if point_in_ring(px, py, ring):
+                pts.append((px, py))
+    if not pts:
+        return None, 0.0
+    best = None
+    best_frac = 0.0
+    for b in cands:
+        cov = sum(1 for p in pts if point_in_ring(p[0], p[1], b["footprint"]))
+        frac = cov / len(pts)
+        if frac > best_frac:
+            best = b
+            best_frac = frac
+    return best, best_frac
+
+
+def osm_building_gapfill(zones, bma_buildings, tiles, refresh=False):
+    """Add post-survey OSM buildings and backfill missing BMA heights.
+
+    Returns (osm_buildings, bma_heights_backfilled, osm_roads).
+    """
+    data = ensure_osm_extract(refresh)
+    bma_grid = make_building_grid(bma_buildings)
+    out = []
+    seen = set()
+    index = []
+    for el in data.get("buildings", []):
+        tags = el.get("tags") or {}
+        h_raw = parse_height(tags.get("height"))
+        levels = parse_height(tags.get("building:levels"))
+        estimated = True
+        if h_raw is not None and h_raw > 0:
+            h = h_raw
+            estimated = False
+        elif levels is not None and levels > 0:
+            h = levels * 3.2
+        else:
+            h = 6.0
+        known_height = (h_raw is not None and h_raw > 0) or (levels is not None and levels > 0)
+        rings = el.get("rings") or []
+        for ri, ring_ll in enumerate(rings):
+            ring = [(r1(x), r1(y)) for x, y in (world(lon, lat) for lon, lat in ring_ll)]
+            ring = clean_ring(ring, ccw=True)
+            if not ring:
                 continue
-            w = line_polygon_width(px, py, nx, ny, poly)
-            if w is not None:
-                local.append(w)
-        if local:
-            samples.append(sorted(local)[len(local) // 2])
-    if samples:
-        return sorted(samples)[len(samples) // 2]
-    return fallback
+            cx, cy = ring_centroid(ring)
+            if (math.floor(cx / TILE_SIZE), math.floor(cy / TILE_SIZE)) not in tiles:
+                continue
+            key = el.get("id") or f"osm-{ri}"
+            if len(rings) > 1:
+                key = f"{key}-{ri}"
+            if key in seen:
+                continue
+            seen.add(key)
+            overlap = overlaps_existing(ring, bma_grid)
+            if known_height:
+                index.append(
+                    {"footprint": ring, "height": h, "levels": levels, "estimated": estimated}
+                )
+            if overlap > 0.30:
+                continue  # already represented in the official BMA survey
+            rec = {
+                "id": key,
+                "footprint": [[x, y] for x, y in ring],
+                "height": r1(h),
+                "source": "osm",
+                "estimated": estimated,
+            }
+            if levels is not None and levels > 0:
+                rec["storeys"] = int(levels)
+            name = tags.get("name") or tags.get("name:en") or tags.get("name:th")
+            if name:
+                rec["name"] = name
+            out.append(rec)
+
+    backfilled = 0
+    if index:
+        osm_grid = make_building_grid(index)
+        for b in bma_buildings:
+            # Only fill a genuine gap: no official height and no storey count.
+            if not b.get("estimated") or "storeys" in b:
+                continue
+            ring = [(p[0], p[1]) for p in b["footprint"]]
+            cand, frac = best_covering_building(ring, osm_grid)
+            if cand is None or frac < 0.5:
+                continue
+            b["height"] = r1(cand["height"])
+            b["estimated"] = bool(cand["estimated"])
+            if cand["levels"] is not None and cand["levels"] > 0:
+                b["storeys"] = int(cand["levels"])
+            backfilled += 1
+    return out, backfilled, data.get("roads", [])
+
+
+def _point_polyline_dist(p, line):
+    best = float("inf")
+    for i in range(len(line) - 1):
+        best = min(best, dist_pt_seg(p[0], p[1], line[i][0], line[i][1], line[i + 1][0], line[i + 1][1]))
+        if best == 0:
+            break
+    return best
+
+
+def apply_osm_road_names(roads, osm_roads) -> int:
+    """Backfill missing/Thai-only English names from OSM ``name:en``.
+
+    Curated RTGS names (already English) are never overwritten.  An exact Thai
+    name match is preferred; otherwise a nearby parallel OSM way supplies the
+    English name only when its geometry really follows the baked centreline.
+    """
+    if not osm_roads:
+        return 0
+    name_map = {}
+    spatial = []
+    for way in osm_roads:
+        tags = way.get("tags") or {}
+        en = (tags.get("name:en") or "").strip()
+        if not en:
+            nm = (tags.get("name") or "").strip()
+            en = nm if nm and not THAI_RE.search(nm) else ""
+        if not en:
+            continue
+        coords = [(r1(x), r1(y)) for x, y in (world(lon, lat) for lon, lat in (way.get("coords") or []))]
+        if len(coords) < 2:
+            continue
+        for key in (tags.get("name"), tags.get("name:th")):
+            if key:
+                name_map.setdefault(key.strip(), en)
+        x0, y0, x1, y1 = bbox_of(coords)
+        spatial.append((x0, y0, x1, y1, coords, en))
+    if not name_map and not spatial:
+        return 0
+
+    cell = 100.0
+    grid = defaultdict(list)
+    for item in spatial:
+        x0, y0, x1, y1 = item[:4]
+        for ix in range(math.floor(x0 / cell), math.floor(x1 / cell) + 1):
+            for iy in range(math.floor(y0 / cell), math.floor(y1 / cell) + 1):
+                grid[(ix, iy)].append(item)
+
+    def spatial_name(road):
+        pts = [(p[0], p[1]) for p in road["centreline"]]
+        if len(pts) < 2:
+            return None
+        # Sample the interior, not the junction ends.
+        samples = []
+        for frac in (0.2, 0.35, 0.5, 0.65, 0.8):
+            target = frac * (len(pts) - 1)
+            i = min(len(pts) - 2, int(target))
+            t = target - i
+            samples.append((pts[i][0] + t * (pts[i + 1][0] - pts[i][0]),
+                            pts[i][1] + t * (pts[i + 1][1] - pts[i][1])))
+        mi = max(0, min(len(pts) - 2, len(pts) // 2 - 1))
+        rdir = (pts[mi + 1][0] - pts[mi][0], pts[mi + 1][1] - pts[mi][1])
+        rlen = math.hypot(*rdir) or 1
+        rdir = (rdir[0] / rlen, rdir[1] / rlen)
+        road_len = sum(
+            math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1])
+            for i in range(len(pts) - 1)
+        )
+        limit = 8.0
+        best = None
+        best_score = float("inf")
+        seen = set()
+        for sx, sy in samples:
+            ix, iy = math.floor(sx / cell), math.floor(sy / cell)
+            for item in grid.get((ix, iy), []):
+                if id(item) in seen:
+                    continue
+                seen.add(id(item))
+                x0, y0, x1, y1, coords, en = item
+                if sx < x0 - limit or sx > x1 + limit or sy < y0 - limit or sy > y1 + limit:
+                    continue
+                # The whole unnamed road must follow this OSM way: every sample
+                # close, similar bearing, and comparable length.  A short nearby
+                # soi must not name a long parallel road.
+                clen = sum(
+                    math.hypot(coords[j + 1][0] - coords[j][0], coords[j + 1][1] - coords[j][1])
+                    for j in range(len(coords) - 1)
+                )
+                if clen < 0.45 * road_len:
+                    continue
+                worst = 0.0
+                ok = True
+                for px, py in samples:
+                    bd = float("inf")
+                    bdir = None
+                    for j in range(len(coords) - 1):
+                        d = dist_pt_seg(px, py, coords[j][0], coords[j][1], coords[j + 1][0], coords[j + 1][1])
+                        if d < bd:
+                            bd = d
+                            ex, ey = coords[j + 1][0] - coords[j][0], coords[j + 1][1] - coords[j][1]
+                            L = math.hypot(ex, ey) or 1
+                            bdir = (ex / L, ey / L)
+                    if bd > limit or bdir is None or abs(rdir[0] * bdir[0] + rdir[1] * bdir[1]) < 0.5:
+                        ok = False
+                        break
+                    worst = max(worst, bd)
+                if not ok:
+                    continue
+                if worst < best_score:
+                    best_score = worst
+                    best = en
+        return best
+
+    changed = 0
+    for road in roads:
+        name = road.get("name") or ""
+        name_th = road.get("nameTh")
+        if not (not name or name == "unnamed road" or THAI_RE.search(name)):
+            continue  # curated/OSM English already; leave the override alone
+        en = name_map.get((name_th or "").strip()) or name_map.get(name.strip())
+        if not en and (not name or name == "unnamed road"):
+            # Only a genuinely unnamed road may take a spatially matched name;
+            # a Thai-only name with no exact OSM match is left in Thai.
+            en = spatial_name(road)
+        if not en:
+            continue
+        if not name_th and name and name != "unnamed road":
+            road["nameTh"] = name
+        road["name"] = en
+        changed += 1
+    return changed
 
 
 # ---------------------------------------------------------------------------
@@ -734,7 +1148,8 @@ def measure_road_width(road_pts, road_areas, fallback: float | None) -> float | 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--osm", action="store_true", help="attempt OSM Overpass gap-fill")
+    ap.add_argument("--osm", dest="osm", action="store_true", default=True, help="OSM gap-fill from the Geofabrik PBF (default: on)")
+    ap.add_argument("--no-osm", dest="osm", action="store_false", help="skip the OSM gap-fill")
     ap.add_argument("--refresh", action="store_true", help="ignore HTTP cache")
     args = ap.parse_args()
 
@@ -901,78 +1316,28 @@ def main():
     # ---- OSM gap-fill ------------------------------------------------------
     osm_status = "not requested"
     osm_buildings = []
+    osm_roads = []
+    osm_backfilled = 0
     if args.osm:
-        print("• OSM gap-fill (optional)")
+        print("• OSM gap-fill (Geofabrik Thailand PBF, pyosmium)")
         osm_status = "unavailable"
-        # Only the Sukhumvit cluster is worth gap-filling from OSM: the BMA
-        # survey is densest there and the gap is post-survey towers.
-        osm_bbox = None
-        for z in zones:
-            if z["zoneId"] in ("Y10-7", "Y10-8", "Y10-4"):
-                x0, y0, x1, y1 = zone_bbox(z)
-                if osm_bbox is None:
-                    osm_bbox = [x0, y0, x1, y1]
-                else:
-                    osm_bbox = [min(osm_bbox[0], x0), min(osm_bbox[1], y0), max(osm_bbox[2], x1), max(osm_bbox[3], y1)]
-        if osm_bbox:
-            # Quote a tight envelope around the four Sukhumvit presets; this is
-            # where the BMA survey is densest and the post-survey gap matters.
-            s, w, n, e = 13.716, 100.561, 13.735, 100.581
-            q = f'[out:json][timeout:120];way["building"]({s},{w},{n},{e});out geom;'
-            try:
-                data = urllib.parse.urlencode({"data": q}).encode()
-                obj = http_json(OSM_MIRROR, data=data, timeout=180)
-                seen_keys = set()
-                bma_grid = make_building_grid(bma_buildings)
-                for el in obj.get("elements", []):
-                    if el.get("type") != "way":
-                        continue
-                    geom = el.get("geometry")
-                    if not geom:
-                        continue
-                    ring = [(r1(x), r1(y)) for x, y in (world(p["lon"], p["lat"]) for p in geom)]
-                    ring = clean_ring(ring, ccw=True)
-                    if not ring:
-                        continue
-                    cx, cy = ring_centroid(ring)
-                    ix, iy = math.floor(cx / TILE_SIZE), math.floor(cy / TILE_SIZE)
-                    if (ix, iy) not in tiles:
-                        continue
-                    key = f"osm-{el['id']}"
-                    if key in seen_keys:
-                        continue
-                    seen_keys.add(key)
-                    tags = el.get("tags") or {}
-                    h = parse_height(tags.get("height"))
-                    levels = parse_height(tags.get("building:levels"))
-                    estimated = True
-                    if h is not None and h > 0:
-                        estimated = False
-                    elif levels and levels > 0:
-                        h = levels * 3.2
-                    else:
-                        h = 6.0
-                    # Skip if it overlaps a BMA footprint by more than 30%.
-                    if overlaps_existing(ring, bma_grid) > 0.30:
-                        continue
-                    rec = {
-                        "id": key,
-                        "footprint": [[x, y] for x, y in ring],
-                        "height": r1(h),
-                        "source": "osm",
-                        "estimated": estimated,
-                    }
-                    osm_buildings.append(rec)
-                osm_status = f"applied ({len(osm_buildings)} buildings)"
-                print(f"  OSM: {osm_status}")
-            except Exception as exc:  # noqa: BLE001
-                osm_status = f"unavailable ({exc})"
-                print(f"  ! OSM: {osm_status}")
+        try:
+            osm_buildings, osm_backfilled, osm_roads = osm_building_gapfill(
+                zones, bma_buildings, tiles, args.refresh
+            )
+            osm_status = f"complete (Geofabrik Thailand PBF, ODbL)"
+            print(
+                f"  OSM: {len(osm_buildings)} gap-fill buildings, "
+                f"{osm_backfilled} BMA heights backfilled, {len(osm_roads)} named highways"
+            )
+        except Exception as exc:  # noqa: BLE001
+            osm_status = f"unavailable ({exc})"
+            print(f"  ! OSM: {osm_status}")
 
     # ---- roads -------------------------------------------------------------
     print("• roads")
-    road_area_index = [(bbox_of([(x, y) for x, y in p["outer"]]), p) for p in road_area_polys]
-    print(f"  {len(road_area_polys)} road-area polygons indexed")
+    road_edge_index = RoadBoundaryIndex(road_area_polys)
+    print(f"  {len(road_area_polys)} road-area polygons indexed ({len(road_edge_index.edges)} edges)")
     roads_raw = []
     for fname in ("roads_L0.geojson", "roads_L1.geojson", "roads_L2.geojson"):
         path = CACHED_GIS / fname
@@ -1019,7 +1384,7 @@ def main():
                 surface = None
             row_source = "official" if row > 0 else "measured"
             if row <= 0:
-                row = measure_road_width(line, road_area_index, None)
+                row = measure_road_width(line, road_edge_index, None)
                 if row is None:
                     pl = props.get("PAVEMENT_LEFT") or 0
                     pr = props.get("PAVEMENT_RIGHT") or 0
@@ -1123,6 +1488,11 @@ def main():
     # dictionary with src/data/roadNames.ts).
     import romanize
     romanize.apply(roads)
+    # OSM name:en backfills what the curated RTGS table does not cover; it never
+    # replaces an existing English/curated name.
+    osm_names = apply_osm_road_names(roads, osm_roads) if osm_roads else 0
+    if osm_names:
+        print(f"  OSM: {osm_names} English road names backfilled")
     for road in roads:
         road.pop("_source", None)
 
@@ -1273,11 +1643,11 @@ def main():
             "licence": "BMA CPUD public service",
         },
     ]
-    if args.osm and osm_buildings:
+    if args.osm and osm_status.startswith("complete"):
         sources.append(
             {
-                "name": "OpenStreetMap building gap-fill",
-                "url": OSM_MIRROR,
+                "name": "OpenStreetMap Thailand extract (Geofabrik) — building gap-fill and English road names",
+                "url": GEOFABRIK_PBF_URL,
                 "surveyed": baked_at,
                 "licence": "© OpenStreetMap contributors, ODbL 1.0",
             }
@@ -1294,6 +1664,7 @@ def main():
             "roads": len(roads),
             "buildingsBma": len(bma_buildings),
             "buildingsOsm": len(osm_buildings),
+            "bmaHeightsBackfilled": osm_backfilled,
             "roadAreas": len(road_area_polys),
             "water": len(water_polys),
             "specialAreas": len(special_areas),
@@ -1477,7 +1848,7 @@ PRESET_META = {
     },
     "corner-l": {
         "name": "L-shaped corner plot — Soi 22 × Soi Sai Nam Thip 2",
-        "shows": "Two frontages; the wider 11 m road sets the height plane (MR 55 ข้อ 45–46).",
+        "shows": "Two frontages; by default each edge's height plane is measured from its own road (Ord. 49); the wider-road reading (MR 55 ข้อ 45–46) is a switch.",
     },
     "soi26": {
         "name": "Sukhumvit Soi 26 widening plot",

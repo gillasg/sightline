@@ -89,10 +89,15 @@ export class Frame {
       for (let i = 0; i < node.count; i++) {
         const outer = node.child(i);
         if (!outer.polygon || outer.polygon.length < 3) continue;
-        const poly: Polygon = { outer: this.toRing(outer.polygon, true), holes: [] };
+        const outerRing = this.toRing(outer.polygon, true);
+        if (outerRing.length < 3) continue;
+        const poly: Polygon = { outer: outerRing, holes: [] };
         for (let j = 0; j < outer.count; j++) {
           const hole = outer.child(j);
-          if (hole.polygon && hole.polygon.length >= 3) poly.holes.push(this.toRing(hole.polygon, false));
+          if (hole.polygon && hole.polygon.length >= 3) {
+            const holeRing = this.toRing(hole.polygon, false);
+            if (holeRing.length >= 3) poly.holes.push(holeRing);
+          }
           walk(hole); // islands inside holes
         }
         out.push(poly);
@@ -104,7 +109,23 @@ export class Frame {
 
   private toRing(p: Path64, ccw: boolean): Ring {
     const o = orient(p, ccw);
-    return o.map((q) => this.v(q));
+    const ring: Ring = [];
+    // Boolean/offset ops can leave sub-millimetre duplicate vertices (Clipper
+    // works at 1 mm). A 0.1–1 mm edge has no meaning at building scale, but the
+    // checker's 3 m fire-road offset samples one perpendicular per edge, so such
+    // an artefact can produce a sample inside the footprint. Merge anything
+    // closer than 1 cm; a real building corner is never that tight.
+    const eps = 0.01;
+    for (const q of o) {
+      const v = this.v(q);
+      const last = ring[ring.length - 1];
+      if (last && Math.hypot(v[0] - last[0], v[1] - last[1]) < eps) continue;
+      ring.push(v);
+    }
+    while (ring.length > 1 && Math.hypot(ring[0][0] - ring[ring.length - 1][0], ring[0][1] - ring[ring.length - 1][1]) < eps) {
+      ring.pop();
+    }
+    return ring;
   }
 }
 
@@ -160,6 +181,14 @@ export function opening(paths: P64, widthM: number): P64 {
   // mitred joins keep plate corners square (round joins fillet every corner);
   // clip back to the input so acute mitres can't grow past it
   return intersect(offset(offset(paths, -widthM / 2, JoinType.Miter), widthM / 2, JoinType.Miter), paths);
+}
+
+/** Morphological closing: grow by w/2 then shrink back (fills concave slots < w). */
+export function closing(paths: P64, widthM: number): P64 {
+  if (widthM <= 0 || !paths.length) return paths;
+  // Round joins model a physical turning circle: they reliably bridge a narrow
+  // notch, where a mitred dilation can double back along the slot walls.
+  return offset(offset(paths, widthM / 2, JoinType.Round), -widthM / 2, JoinType.Round);
 }
 
 /** Remove specks below minAreaM2 (numerical slivers). */

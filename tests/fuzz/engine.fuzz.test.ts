@@ -10,7 +10,7 @@ import { solveEnvelope, solveConcepts } from '../../src/engine/solve';
 import { checkConcept } from '../../src/checker';
 import type { Ring, Vec2 } from '../../src/contracts/geometry';
 
-const N = Number(process.env.FUZZ_N ?? 120);
+const N = Number(process.env.FUZZ_N ?? 200);
 
 function finiteDeep(v: unknown, path = ''): string | null {
   if (typeof v === 'number') return Number.isFinite(v) ? null : path;
@@ -81,6 +81,8 @@ describe('engine fuzz', () => {
       }
     }
     console.log(problems.slice(0, 60).join("\n"), `\n… ${problems.length} problems, ${designs} designs over ${N} plots`);
-    expect(problems.filter((p) => /THREW|non-finite|outside plot|over FAR|> cap/.test(p))).toEqual([]);
+    // Every concept must satisfy every independent-checker rule: a mismatch or
+    // a failed row is a real failure, not a known edge case.
+    expect(problems).toEqual([]);
   }, 600000);
 });

@@ -20,7 +20,8 @@ building type (condo, hotel, office, retail). Sightline shows:
   from the far ROW line. A slider moves the cut across the frontage, and the
   same cut is drawn on the 3D site.
 - **Sun and context:** real solar position for Bangkok (06:00–19:00, any date)
-  with crisp shadows on 83,783 official BMA buildings, plus Day / Dusk lighting.
+  with crisp shadows on 83,783 official BMA buildings plus 1,706 OpenStreetMap
+  gap-fill footprints, plus Day / Dusk lighting.
 - **Output:** a one-page A4 feasibility sheet through the browser's print dialog
   (Save as PDF), an SVG export of the section, and a shareable URL that keeps
   the preset, type, mode, concept, cut, hour and camera.
@@ -86,27 +87,37 @@ Sightline is a concept feasibility study, not a permit review or legal advice.
 ## Data provenance
 
 All site data comes from the BMA City Planning Department (CPUD) public GIS
-services, baked on 2026-12-05 (layers snapshotted 2026-12-04):
+services, plus an OpenStreetMap gap-fill, baked on 2026-12-05 (layers
+snapshotted 2026-12-04):
 
 | Layer | Source | Survey |
 |---|---|---|
 | Y.10 sub-zones (13) | CPUD land-use plan B.E. 2556 | 2556 plan |
 | Roads (703) and right-of-way widths | CPUD ROAD_BMA | 2026 snapshot |
 | Planned widenings (e.g. Soi 26 ข54, 11.4 → 16 m) | CPUD 2556 transport projects | 2556 plan |
-| Buildings (83,783) | CPUD buildings B.E. 2569 | 2564–2568 |
+| Buildings (83,783 BMA) | CPUD buildings B.E. 2569 | 2564–2568 |
+| Building gap-fill (1,706) | OpenStreetMap via Geofabrik Thailand extract | 2026-12-05 |
 | Road areas, water | CPUD Basemap 2564 | 2564 |
 | Special areas (27), rail stations (61) | CPUD thematic layers | 2026 / 2564 |
 
-- **OpenStreetMap gap-fill was skipped.** The Overpass mirror returned HTTP 504
-  (Gateway Timeout) during the bake, and this is recorded in
-  `public/data/manifest.json`. Context is therefore the 83,783 official BMA
-  buildings only. Under 1% of buildings (469 of 83,783) have no recorded height and use
-  an estimate (`levels × 3.2 m`), and the sun bar says how many.
-- **Road widths** are official where the CPUD layer gives one. Otherwise they are
-  measured from basemap road areas and labelled `measured`. All four presets use
-  official widths.
-- **Road names:** Thai names are romanised (RTGS) from a curated table. Names not
-  in the table stay in Thai rather than being machine-transliterated.
+- **OpenStreetMap gap-fill is complete.** Geofabrik's direct Thailand extract
+  (`thailand-latest.osm.pbf`, 331 MB) is cached and parsed locally with
+  pyosmium over the union of all 13 Y.10 sub-zones plus 300 m. 1,706
+  post-survey footprints that do not overlap the BMA layer are added (Emsphere
+  and recent Sukhumvit towers among them), and 23 BMA buildings with no
+  recorded height take an overlapping OSM height or `building:levels`. 466 of
+  83,783 BMA buildings still have no recorded height and use an estimate
+  (`levels × 3.2 m`, else 6 m), and the sun bar says how many.
+- **Road widths** are official where the CPUD layer gives one. Otherwise they
+  are measured from basemap road areas and labelled `measured`: 12–88% of each
+  centreline is sampled, the local corridor is taken at each cross-section and
+  the median across the road, so intersection flares no longer inflate side
+  sois. Narrow alleys are clamped to a sensible 2–40 m range. All four presets
+  use official widths.
+- **Road names:** Thai names are romanised (RTGS) from a curated table and OSM
+  `name:en` backfills genuinely missing names by exact Thai-name match or
+  strict parallel geometry. Curated English overrides are kept, and names with
+  no confident match stay in Thai rather than being machine-transliterated.
 - **The presets are hypothetical study plots** placed on real roads and checked
   against every official ROW polygon. They are not real land titles.
 
@@ -140,7 +151,7 @@ GPU frame rate on real desktop and mobile devices has not been measured.
 - **Fuzz:** 200 random plots (convex, concave, star, sliver, tiny and very large)
   across all four building types gave 311 designs, none of which crashed, went
   non-finite, left the plot or exceeded FAR. The independent checker passes
-  **308 of 311**. The 3 failures are a known edge case: the 6 m fire-road ring on
-  plots where a podium notch meets an acute corner, which is flagged in the UI as
-  a failed check. Checker fuzz covers 120 random rings and 80 random designs.
+  **311 of 311 (100%)**, including the 6 m fire-road ring on acute-corner plots;
+  `npm test` now asserts every checker row passes, not just structural safety.
+  Checker fuzz covers 120 random rings and 80 random designs.
 - `npm run lint` (ESLint) and `tsc -b` are clean.

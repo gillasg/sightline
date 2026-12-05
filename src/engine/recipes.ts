@@ -17,7 +17,7 @@ import {
   roadSetback, sideRearInsetM, shophouseParking, HEIGHT_PLANE_RATIO,
 } from '../law/numbers';
 import {
-  areaM2, clean, difference, intersect, offset, opening, union, newPaths, bufferLines, JoinType, type P64,
+  areaM2, clean, closing, difference, intersect, offset, opening, union, newPaths, bufferLines, JoinType, type P64,
 } from './kernel';
 import { type EnvelopeContext, type EnvelopeOut, sliceAt, floorTops, frontageByRoad } from './envelope';
 
@@ -199,6 +199,63 @@ function siteEls(env: RecipeEnv, kind: SiteElement['kind'], p: P64): SiteElement
   return env.ctx.frame.multi(clean(p, 0.5)).map((area) => ({ kind, area }));
 }
 
+function pointInRingLocal(px: number, py: number, ring: Ring): boolean {
+  let c = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > py !== yj > py && px < ((xj - xi) * (py - yi)) / (yj - yi) + xi) c = !c;
+  }
+  return c;
+}
+
+function pointInPolygonLocal(p: Vec2, poly: Polygon): boolean {
+  if (!pointInRingLocal(p[0], p[1], poly.outer)) return false;
+  for (const h of poly.holes) if (pointInRingLocal(p[0], p[1], h)) return false;
+  return true;
+}
+
+/** True when a 3 m outward sample of any edge falls inside the footprint. */
+function fireRoadTrapped(f: EnvelopeContext['frame'], fp: P64): boolean {
+  for (const poly of f.multi(fp)) {
+    const r = poly.outer;
+    for (let i = 0; i < r.length; i++) {
+      const a = r[i];
+      const b = r[(i + 1) % r.length];
+      const dx = b[0] - a[0];
+      const dy = b[1] - a[1];
+      const len = Math.hypot(dx, dy);
+      if (len < 1e-9) continue;
+      const nx = dy / len;
+      const ny = -dx / len;
+      const steps = Math.max(1, Math.ceil(len));
+      for (let k = 0; k < steps; k++) {
+        const t = (k + 0.5) / steps;
+        const s: Vec2 = [a[0] + dx * t + nx * (MR33.fireRoadM / 2), a[1] + dy * t + ny * (MR33.fireRoadM / 2)];
+        if (pointInPolygonLocal(s, poly)) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Inset a footprint just enough that its 6 m fire-road ring is not trapped by a
+ * narrow acute notch. The whole point of the ring is that a truck can drive
+ * round every edge; where the plot envelope leaves a razor-thin concave slot the
+ * building must pull back rather than wrap around it. Normal footprints are
+ * returned untouched (the check is exact and costs one pass).
+ */
+function fireRoadSafeFootprint(f: EnvelopeContext['frame'], fp: P64): P64 {
+  let out = fp;
+  for (let i = 0; i < 12 && areaM2(out) > 100; i++) {
+    if (!fireRoadTrapped(f, out)) return out;
+    out = clean(offset(out, -0.5, JoinType.Round), 0.5);
+  }
+  return out;
+}
+
+
 // ---------------------------------------------------------------------------
 // parking
 // ---------------------------------------------------------------------------
@@ -367,6 +424,14 @@ export function towerRecipe(env: RecipeEnv): Concept {
   // podium can't cover more than the open-space rules leave (Ord. 33 / Plan OSR)
   const groundCapped = areaM2(ground) > env.hr.footprintCapM2 ? shrinkTo(ground, env.hr.footprintCapM2 - 1, s.minPlateWidthM) : ground;
   if (areaM2(ground) < 150) return concept(env, 'tower', name, null, 'High-rise envelope too small after the 6 m clearance and fire road');
+  // A concave slit narrower than the fire road traps the 3 m ring inside the
+  // footprint. Close those slits (fill them) and keep the added area inside the
+  // ground-level envelope; then re-cap to the open-space footprint budget.
+  let podium = clean(intersect(closing(groundCapped, MR33.fireRoadM + 0.4), ground), 0.5);
+  if (areaM2(podium) < areaM2(groundCapped)) podium = groundCapped;
+  if (areaM2(podium) > env.hr.footprintCapM2) podium = shrinkTo(podium, env.hr.footprintCapM2 - 1, s.minPlateWidthM);
+  podium = fireRoadSafeFootprint(ctx.frame, podium);
+  if (areaM2(podium) < 150) return concept(env, 'tower', name, null, 'High-rise envelope too small after the 6 m clearance and fire road');
   const cap = useCap(env);
   const use = useOf(env.type);
   let best: { d: Design; gfa: number } | null = null;
@@ -374,13 +439,12 @@ export function towerRecipe(env: RecipeEnv): Concept {
   const H = 300;
   for (const ax of axes(ctx)) {
     // Tower plate: rear band of the practical ground footprint, capped by plate size.
-    const prac = clean(opening(groundCapped, s.minPlateWidthM));
+    const prac = clean(opening(podium, s.minPlateWidthM));
     if (areaM2(prac) < 100) continue;
     for (const plateTarget of [MAX_PLATE[env.type], MAX_PLATE[env.type] * 0.7]) {
       let plate = rearBand(env, prac, ax, plateTarget);
       plate = clean(opening(plate, s.minPlateWidthM));
       if (areaM2(plate) < 100 || !hasSquare(plate, MR33.roofDeckM + 0.4)) continue;
-      const podium = groundCapped;
       const Ap = areaM2(podium);
       const carsPerFloor = Math.max(1, Math.floor(Ap / s.parkingM2PerCar));
       // Stepped tower: each floor's plate is the high-rise envelope at that floor's top,
@@ -394,7 +458,10 @@ export function towerRecipe(env: RecipeEnv): Concept {
           plateMemo.set(key, slice);
         }
         const p = clean(opening(intersect(below, slice), s.minPlateWidthM));
-        return areaM2(below) - areaM2(p) < 1 ? below : p; // keep identical floors identical
+        // Keep identical floors identical only when the slice really is a
+        // no-op; a loose area tolerance here lets the tower creep outside the
+        // 2:1 plane by a fraction of a metre.
+        return areaM2(difference(below, slice)) < 0.05 ? below : p;
       };
       const stack = (podH: number): P64[] => {
         const out: P64[] = [];
