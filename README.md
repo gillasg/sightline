@@ -1,0 +1,146 @@
+# Sightline
+
+**What a Bangkok plot can hold.** A 3D zoning and concept-feasibility tool for
+Bangkok's high-density residential Zone ย.10 (Y.10, all 13 sub-zones).
+
+Live: **https://gillasg.github.io/sightline/**
+
+Pick a plot (four presets on real sois, or draw your own on the 2D map) and a
+building type (condo, hotel, office, retail). Sightline shows:
+
+- **What's allowed:** the legal envelope for both regimes (ordinary < 23 m and
+  < 10,000 m², or high-rise), drawn as a sage volume. Each rule that removes
+  space can be cut away in brick hatch with the area it costs (`−X m²`) and its
+  Thai clause.
+- **Concepts:** three generated massing schemes per type, each re-measured by an
+  independent checker (`15/15 PASS`). You can compare them side by side: GFA, FAR
+  used, net saleable area at an editable (ochre, assumed) efficiency, parking
+  stalls, floors and area, units, height, the tightest check and the checker score.
+- **The sightline section:** a live 2D cut A–A′ showing the 2:1 height plane
+  from the far ROW line. A slider moves the cut across the frontage, and the
+  same cut is drawn on the 3D site.
+- **Sun and context:** real solar position for Bangkok (06:00–19:00, any date)
+  with crisp shadows on 83,783 official BMA buildings, plus Day / Dusk lighting.
+- **Output:** a one-page A4 feasibility sheet through the browser's print dialog
+  (Save as PDF), an SVG export of the section, and a shareable URL that keeps
+  the preset, type, mode, concept, cut, hour and camera.
+
+## Quickstart
+
+```bash
+npm install
+npm run dev        # http://localhost:5173/sightline/
+npm test           # unit, golden and fuzz tests
+npm run build      # typecheck + production build to dist/
+```
+
+Node 20+ is needed. The site data is already baked into `public/data/`. To
+rebuild it from the live BMA services, see [`data-bake/README.md`](data-bake/README.md)
+(Python 3.12, standard library only).
+
+## Architecture
+
+```
+src/law/       rule registry: every rule, its numbers and its primary-text clauses
+src/engine/    envelope solver + concept recipes (runs in a Web Worker)
+src/checker/   independent checker: re-measures each concept from its geometry
+src/data/      static data loader, tile cache, site resolver (zone, road edges, ROW)
+src/view3d/    three.js viewer: envelope, cutaways, concepts, shadows, section cut
+src/ui/        React panels, print sheet, 2D map (MapLibre, lazy-loaded)
+src/app/       store (zustand), worker bridge, section geometry, URL state
+```
+
+- **The engine builds and the checker verifies.** The engine slices the plot into
+  per-floor legal areas (setbacks, 2:1 plane, clearances, fire road, open-space
+  and FAR caps) and fits concepts into them. The checker shares only the
+  contracts and the law numbers. It re-derives the regime and re-measures GFA,
+  heights, setbacks, open space, permeable area, fire-road ring, roof deck and
+  parking from the final prisms. A disagreement between the two is shown as a
+  mismatch, never hidden.
+- **The rule registry** (`src/law/rules.ts`) is the single source for the rule
+  list, the checklist, the cutaway labels, the print sheet and the Reference
+  drawer.
+- **Geometry** uses Clipper2 integer offsets in a local millimetre frame, with
+  mitred joins. World coordinates are UTM 47N metres minus (668000, 1520800).
+- **Interpretations:** where the law is genuinely ambiguous (for example which
+  road a corner plot's height plane is measured from), the reading is a visible
+  ochre switch, not a hidden default.
+
+## Legal scope
+
+Encoded from the primary texts, with each rule citing its clause:
+
+- Bangkok Comprehensive Plan B.E. 2556 (Ministerial Regulation, Royal Gazette
+  vol. 130 part 41 ก): Zone ย.10 uses, FAR 8, OSR 4%, rain-retention bonus,
+  planned road widenings.
+- BMA Building Control Ordinance B.E. 2544: road setbacks, the 2:1 height plane,
+  open space, parking.
+- Ministerial Regulations No. 33 (B.E. 2535, as amended): high-rise and very large
+  buildings. No. 55 (B.E. 2543, as amended): floor heights, open space, spacing.
+  No. 7 (B.E. 2517, as amended): parking.
+
+**Not checked:** structural design, detailed fire-code layouts, EIA approval,
+traffic and environmental studies, title, easements and municipal discretion.
+Sightline is a concept feasibility study, not a permit review or legal advice.
+
+## Data provenance
+
+All site data comes from the BMA City Planning Department (CPUD) public GIS
+services, baked on 2026-12-05 (layers snapshotted 2026-12-04):
+
+| Layer | Source | Survey |
+|---|---|---|
+| Y.10 sub-zones (13) | CPUD land-use plan B.E. 2556 | 2556 plan |
+| Roads (703) and right-of-way widths | CPUD ROAD_BMA | 2026 snapshot |
+| Planned widenings (e.g. Soi 26 ข54, 11.4 → 16 m) | CPUD 2556 transport projects | 2556 plan |
+| Buildings (83,783) | CPUD buildings B.E. 2569 | 2564–2568 |
+| Road areas, water | CPUD Basemap 2564 | 2564 |
+| Special areas (27), rail stations (61) | CPUD thematic layers | 2026 / 2564 |
+
+- **OpenStreetMap gap-fill was skipped.** The Overpass mirror returned HTTP 504
+  (Gateway Timeout) during the bake, and this is recorded in
+  `public/data/manifest.json`. Context is therefore the 83,783 official BMA
+  buildings only. Under 1% of buildings (469 of 83,783) have no recorded height and use
+  an estimate (`levels × 3.2 m`), and the sun bar says how many.
+- **Road widths** are official where the CPUD layer gives one. Otherwise they are
+  measured from basemap road areas and labelled `measured`. All four presets use
+  official widths.
+- **Road names:** Thai names are romanised (RTGS) from a curated table. Names not
+  in the table stay in Thai rather than being machine-transliterated.
+- **The presets are hypothetical study plots** placed on real roads and checked
+  against every official ROW polygon. They are not real land titles.
+
+## Performance (measured)
+
+Measured on 2026-12-05 on a 6-core AMD EPYC VM. The browser was headless Chrome
+with **SwiftShader software GL (no GPU)**, so frame rates are a lower bound, not
+a real-device figure.
+
+| Metric | Value |
+|---|---|
+| Main JS bundle | 1,058 kB, **289 kB gzip** |
+| Engine worker | 185 kB, 54 kB gzip |
+| 2D map (MapLibre, lazy chunk) | 298 kB gzip, loaded only when opened |
+| Preset fixtures (lazy, first frame) | 10–17 kB gzip each |
+| First load transfer, preset view (live site) | 767 kB |
+| First contentful paint (live GitHub Pages, phone / desktop) | 0.5 s / 2.0 s |
+| First 3D frame with envelope (live, software GL) | 3.5 s / 5.3 s |
+| Envelope solve (Node, median of 15) | 2.5–19 ms per preset |
+| Concept generation (Node, median of 15) | 6–178 ms per preset |
+| Orbit frame rate, 1440×900 at DPR 1 (software GL) | 11–12 fps |
+| Orbit frame rate, 390×844 at DPR 2 (software GL) | 12–13 fps |
+
+GPU frame rate on real desktop and mobile devices has not been measured.
+
+## Tests
+
+- **112 tests across 17 files** (Vitest): law numbers, envelope, resolver,
+  tiles, road names, formatting, UI registry, sun helpers and an app smoke test.
+- **Golden checker cases** (D1–D6) with hand-worked expected values.
+- **Fuzz:** 200 random plots (convex, concave, star, sliver, tiny and very large)
+  across all four building types gave 311 designs, none of which crashed, went
+  non-finite, left the plot or exceeded FAR. The independent checker passes
+  **308 of 311**. The 3 failures are a known edge case: the 6 m fire-road ring on
+  plots where a podium notch meets an acute corner, which is flagged in the UI as
+  a failed check. Checker fuzz covers 120 random rings and 80 random designs.
+- `npm run lint` (ESLint) and `tsc -b` are clean.

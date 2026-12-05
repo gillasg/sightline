@@ -85,7 +85,7 @@ function Sheet() {
             Zone {meta.zoneId ?? 'Y.10'} ({meta.zoneTh ?? 'ย.10'}) · FAR {Y10.far} · OSR {Y10.osrPct}% · {buildingType}
           </div>
           <div>
-            {roads.map((e) => `${e.road.name} · ROW ${formatLength(e.widthUsed)} (${e.road.rowSource})`).join(' · ') || 'No public road frontage'}
+            {roads.map((e) => `${e.road.name} · ROW ${formatLength(e.widthUsed)} (${e.road.planned && Math.abs(e.road.planned.width - e.widthUsed) < 0.05 ? `planned widening ${e.road.planned.projectCode}, current ${formatLength(e.road.rowWidth)} ${e.road.rowSource}` : e.road.rowSource})`).join(' · ') || 'No public road frontage'}
           </div>
           {site.nearestStation ? <div>Nearest rail station: {site.nearestStation.station.name}, {Math.round(site.nearestStation.distM)} m</div> : null}
         </div>
