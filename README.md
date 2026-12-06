@@ -198,7 +198,7 @@ GPU frame rate on real desktop and mobile devices has not been measured.
 
 ## Tests
 
-- **359 tests across 25 files** (Vitest): law numbers, envelope, resolver,
+- **367 tests across 26 files** (Vitest): law numbers, envelope, resolver,
   tiles, road names, formatting, UI registry, sun helpers, an app smoke test, a
   regression test that road tags stay on the right edge when the plot guard
   merges, drops or re-winds vertices, the live tuner (untouched at its own

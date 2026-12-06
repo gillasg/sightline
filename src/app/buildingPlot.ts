@@ -36,10 +36,10 @@ export function studyPlotFromFootprint(footprint: Ring): StudyPlot {
 }
 
 /**
- * Expand a picked building wall footprint outward by `marginM` metres (e.g. +6 m lot margin)
+ * Expand a picked building wall footprint outward by `marginM` metres (default +5 m, a typical yard)
  * so users can test a realistic parcel around an existing building's walls.
  */
-export function expandStudyPlot(ring: Ring, marginM = 6): StudyPlot {
+export function expandStudyPlot(ring: Ring, marginM = 5): StudyPlot {
   const f = Frame.around(ring);
   const expanded = f.multi(offset(f.ringPaths(ring), marginM, JoinType.Miter));
   if (!expanded.length) return studyPlotFromFootprint(ring);

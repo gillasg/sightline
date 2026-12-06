@@ -4,14 +4,14 @@
  * from their fixture; every change then goes to the engine worker.
  */
 import { create } from 'zustand';
-import { nearestRoadConnection } from './connectRoad';
+import { nearestRoadConnection, type RoadConnection } from './connectRoad';
 import type { Ring } from '../contracts/geometry';
 import type {
   AreaUnit, BuildingType, CheckResult, Concept, ConceptKind, EdgeOverride, EngineInput, EngineResult, Regime, Settings, TuneOut, TuneParams,
 } from '../contracts/engine';
 import type { Interpretations, RuleId } from '../contracts/rules';
 import type { PresetPlot } from '../contracts/site';
-import type { SiteContext, Road } from '../contracts/site';
+import type { ContextBuilding, SiteContext, Road } from '../contracts/site';
 import { defaultSettings } from '../contracts/defaults';
 import { SOI22, loadFixture, type LazyFixtureId } from '../../fixtures/lazy';
 import type { SiteData } from '../data/types';
@@ -121,6 +121,11 @@ export interface AppState {
   setOverride(o: EdgeOverride): void;
   /** Tag the plot edge nearest to the closest public road as its frontage (no-frontage fix). */
   connectNearestRoad(): void;
+  /** Tag `c.edgeIndex` as fronting `c.road` (a visible manual edge tag, like tapping the edge). */
+  connectRoad(c: RoadConnection): void;
+  /** Context buildings loaded around the plot (for the recovery hints). */
+  contextBuildings: ContextBuilding[];
+  setContextBuildings(b: ContextBuilding[]): void;
   clearOverride(edgeIndex: number): void;
   setAreaUnit(u: AreaUnit): void;
   setMode(m: Mode): void;
@@ -307,7 +312,7 @@ export const useApp = create<AppState>((set, get) => {
         ...(opts?.commit ? { tool: 'orbit' as const } : {}),
       });
     },
-    expandBuildingLot(marginM = 6) {
+    expandBuildingLot(marginM = 5) {
       const expanded = expandStudyPlot(get().plot, marginM);
       if (!expanded.ok) {
         set({ flash: expanded.reason ?? 'Could not expand plot boundary.' });
@@ -349,6 +354,14 @@ export const useApp = create<AppState>((set, get) => {
         set({ flash: 'No public road found within 250 m of this plot.' });
         return;
       }
+      get().connectRoad(c);
+    },
+    contextBuildings: [],
+    setContextBuildings(b) {
+      set({ contextBuildings: b });
+    },
+    connectRoad(c) {
+      const st = get();
       const roads = st.site.roads.some((r) => r.id === c.road.id) ? st.site.roads : [...st.site.roads, c.road];
       const rest = st.overrides.filter((x) => x.edgeIndex !== c.edgeIndex);
       bump({ site: { ...st.site, roads }, overrides: [...rest, { edgeIndex: c.edgeIndex, kind: 'road', roadId: c.road.id }] });

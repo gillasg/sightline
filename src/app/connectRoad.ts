@@ -11,7 +11,7 @@ import type { Road } from '../contracts/site';
 const WIDE_REACH_M = 100;
 const MAX_REACH_M = 250;
 
-function distToPolyline(p: Vec2, line: Vec2[]): number {
+export function distToPolyline(p: Vec2, line: Vec2[]): number {
   let best = Infinity;
   for (let i = 0; i + 1 < line.length; i++) {
     const a = line[i];
@@ -32,8 +32,9 @@ export interface RoadConnection {
   gapM: number;
 }
 
-export function nearestRoadConnection(plot: Ring, roads: readonly Road[]): RoadConnection | null {
-  if (plot.length < 3) return null;
+/** Every public road within reach, with the plot edge nearest to it; nearest first. */
+export function roadCandidates(plot: Ring, roads: readonly Road[], reachM = MAX_REACH_M): RoadConnection[] {
+  if (plot.length < 3) return [];
   const mids: Vec2[] = plot.map((a, i) => {
     const b = plot[(i + 1) % plot.length];
     return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
@@ -57,10 +58,14 @@ export function nearestRoadConnection(plot: Ring, roads: readonly Road[]): RoadC
         bestEdge = i;
       }
     }
-    if (bestEdge >= 0 && bestGap <= MAX_REACH_M) cands.push({ road, edgeIndex: bestEdge, gapM: bestGap });
+    if (bestEdge >= 0 && bestGap <= reachM) cands.push({ road, edgeIndex: bestEdge, gapM: bestGap });
   }
+  return cands.sort((x, y) => x.gapM - y.gapM);
+}
+
+export function nearestRoadConnection(plot: Ring, roads: readonly Road[]): RoadConnection | null {
+  const cands = roadCandidates(plot, roads);
   if (!cands.length) return null;
-  cands.sort((x, y) => x.gapM - y.gapM);
   const wide = cands.find((c) => c.road.rowWidth >= 10 && c.gapM <= WIDE_REACH_M);
   return wide ?? cands[0];
 }

@@ -87,7 +87,6 @@ function SunPopoverButton() {
 
 function ToolAndCameraPill() {
   const setView = useApp((s) => s.setView);
-  const enterMapDraw = useApp((s) => s.enterMapDraw);
   const requestView = useApp((s) => s.requestView);
   const lastView = useApp((s) => s.viewRequest?.kind ?? 'iso');
 
@@ -108,19 +107,11 @@ function ToolAndCameraPill() {
       <button
         type="button"
         data-testid="toolbar-map"
-        title="Back to the 2D Bangkok map"
+        title="Draw custom plot or click any building on the map"
         onClick={() => setView('map')}
         className={cn(btn(false), 'font-medium text-ink')}
       >
-        Map
-      </button>
-      <button
-        type="button"
-        title="Return to 2D map to draw a custom plot"
-        onClick={enterMapDraw}
-        className={btn(false)}
-      >
-        Draw plot
+        Map / Draw
       </button>
 
       <span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />

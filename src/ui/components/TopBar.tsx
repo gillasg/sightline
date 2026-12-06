@@ -69,35 +69,8 @@ function SitePicker({ touch }: { touch?: boolean }) {
           role="menu"
           className={cn(POPOVER_CLASS, 'left-0 top-[calc(100%+6px)] w-[236px] p-1.5')}
         >
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              setView('map');
-            }}
-            className="sl-focus flex w-full items-center gap-2 rounded-[5px] px-2.5 py-2 text-left text-[11.5px] font-medium text-ink hover:bg-paper"
-          >
-            <span aria-hidden="true" className="text-ink-2">←</span>
-            <span>Pick on 2D Map</span>
-          </button>
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              enterMapDraw();
-            }}
-            className="sl-focus flex w-full items-center justify-between rounded-[5px] px-2.5 py-1.5 text-left text-[11.5px] text-ink hover:bg-paper"
-          >
-            <span>Draw custom plot</span>
-            <span aria-hidden="true" className="text-[10px] text-ink-2">↗</span>
-          </button>
-
-          <div className="my-1 border-t border-hairline/80" />
-
           <div className="px-2.5 pb-1 pt-0.5 text-[10px] font-medium text-ink-2">
-            Example plots
+            Examples
           </div>
           {PRESETS.map((preset) => {
             const active = hasEntered3D && presetId === preset.id && view === '3d';
@@ -117,6 +90,21 @@ function SitePicker({ touch }: { touch?: boolean }) {
               </button>
             );
           })}
+
+          <div className="my-1 border-t border-hairline/80" />
+          <button
+            type="button"
+            role="menuitem"
+            data-testid="site-open-map"
+            onClick={() => {
+              setOpen(false);
+              setView('map');
+            }}
+            className="sl-focus flex w-full items-center justify-between rounded-[5px] px-2.5 py-2 text-left text-[11.5px] font-medium text-ink hover:bg-paper"
+          >
+            <span>Open Map / Draw custom plot</span>
+            <span aria-hidden="true" className="text-[10px] text-ink-2">↗</span>
+          </button>
         </div>
       ) : null}
     </div>

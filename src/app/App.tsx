@@ -125,6 +125,7 @@ export function App() {
         setWater(tiles.flatMap((t) => t.water));
         const recordedBma = out.reduce((n, b) => n + (b.source === 'bma' && !b.estimated ? 1 : 0), 0);
         useApp.getState().setContextHeights({ recordedBma, estimated: out.length - recordedBma });
+        useApp.getState().setContextBuildings(out);
       })
       .catch(() => {});
     return () => {

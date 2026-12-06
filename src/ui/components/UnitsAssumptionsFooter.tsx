@@ -9,6 +9,7 @@ import { InterpretationSwitch } from './InterpretationSwitch';
 import { useSwitchEffects } from './useSwitchEffects';
 import { KeyValue, Segmented } from './Primitives';
 import { StatuteLink } from './StatuteLink';
+import { cn } from '../cn';
 
 function NumberSetting({
   label,
@@ -62,7 +63,14 @@ export function growthLimit(result: EngineResult): string | null {
  * Quiet footer disclosure inside the right inspector for area units, floor-height
  * assumptions, rainwater FAR bonus, and live legal interpretation switches.
  */
-export function UnitsAssumptionsFooter({ defaultOpen = false, label = 'Units & assumptions' }: { defaultOpen?: boolean; label?: string } = {}) {
+export type FooterPart = 'units' | 'rain' | 'interp';
+
+export function UnitsAssumptionsFooter({
+  defaultOpen = false,
+  label = 'Units & assumptions',
+  parts = ['units', 'rain', 'interp'],
+  testId,
+}: { defaultOpen?: boolean; label?: string; parts?: FooterPart[]; testId?: string } = {}) {
   const [open, setOpen] = useState(defaultOpen);
   const settings = useApp((s) => s.settings);
   const setSettings = useApp((s) => s.setSettings);
@@ -72,10 +80,10 @@ export function UnitsAssumptionsFooter({ defaultOpen = false, label = 'Units & a
   const update = (patch: Partial<Settings>) => setSettings(patch);
   const tank = result ? rainTankM3(settings.rainBonusPct, result.plotAreaM2) : 0;
   const why = result ? growthLimit(result) : null;
-  const effects = useSwitchEffects(open && !!result && result.status !== 'invalid');
+  const effects = useSwitchEffects(open && parts.includes('interp') && !!result && result.status !== 'invalid');
 
   return (
-    <div className="mt-4 border-t border-hairline/80 pt-2.5">
+    <div data-testid={testId} className="mt-4 border-t border-hairline/80 pt-2.5">
       <button
         type="button"
         aria-expanded={open}
@@ -93,6 +101,7 @@ export function UnitsAssumptionsFooter({ defaultOpen = false, label = 'Units & a
 
       {open ? (
         <div className="mt-3 space-y-4 pb-2">
+          {parts.includes('units') ? (<>
           <div>
             <div className="mb-1.5 text-[10px] font-medium text-ink-2">Area unit</div>
             <Segmented
@@ -136,8 +145,10 @@ export function UnitsAssumptionsFooter({ defaultOpen = false, label = 'Units & a
             />
           </div>
 
-          {result ? (
-            <div className="space-y-2 border-t border-hairline/70 pt-3">
+          </>) : null}
+
+          {result && parts.includes('rain') ? (
+            <div className={cn('space-y-2', parts[0] !== 'rain' && 'border-t border-hairline/70 pt-3')}>
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-medium text-ink-2">
                   Rainwater FAR bonus (base {formatFar(Y10.far)})
@@ -175,7 +186,8 @@ export function UnitsAssumptionsFooter({ defaultOpen = false, label = 'Units & a
             </div>
           ) : null}
 
-          <div className="space-y-2 border-t border-hairline/70 pt-3">
+          {parts.includes('interp') ? (
+          <div className={cn('space-y-2', parts[0] !== 'interp' && 'border-t border-hairline/70 pt-3')}>
             <div className="text-[10px] font-medium text-ink-2">Legal interpretations</div>
             <div className="space-y-2">
               {switches.map((q) => (
@@ -183,6 +195,7 @@ export function UnitsAssumptionsFooter({ defaultOpen = false, label = 'Units & a
               ))}
             </div>
           </div>
+          ) : null}
         </div>
       ) : null}
     </div>

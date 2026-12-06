@@ -6,6 +6,7 @@ import {
   type AreaSchedule,
   type CheckResult,
   type Concept,
+  type EngineResult,
   type Mismatch,
 } from '../../contracts/engine';
 import { useApp } from '../../app/store';
@@ -31,7 +32,9 @@ import {
 } from '../format';
 import { BuildingFootprintNotice, NothingBuildableCard } from '../components/Notices';
 import { isOutsideY10 } from '../site';
-import { Accordion, EmptyHint, MoreDetails, SectionTitle, Segmented } from '../components/Primitives';
+import { Accordion, EmptyHint, MoreDetails, SectionTitle } from '../components/Primitives';
+import { RoadChips } from '../components/RoadChips';
+import { roadBtn, useRecovery } from '../components/useRecovery';
 import { StatuteLink } from '../components/StatuteLink';
 import { UnitsAssumptionsFooter } from '../components/UnitsAssumptionsFooter';
 
@@ -691,6 +694,69 @@ export function CompareOverlay() {
   );
 }
 
+/**
+ * One line on what stops this design growing, read from the solve (never a new rule):
+ * no frontage / a road under 10 m keeps it ordinary (< 23 m); otherwise FAR, the 30,000 m²
+ * high-rise cap on a road under 18 m, or the 2:1 plane and setbacks.
+ */
+export function bindingLimit(result: EngineResult, c: Concept): string {
+  const s = c.schedule!;
+  const fl = s.floors;
+  if (c.name.startsWith('Compact')) return 'Compact plate · < 12 m width';
+  if (!result.envelopes.highrise.allowed) {
+    if (!result.roadEdges.length) return `Capped at ${fl} fl · No road frontage`;
+    const widest = Math.max(...result.roadEdges.map((e) => e.widthUsed));
+    if (widest < 10) return `Capped at ${fl} fl · Road < 10 m`;
+    return `Capped at ${fl} fl · 23 m ordinary-building limit`;
+  }
+  if (s.gfaTotal >= result.farCap.total * 0.995) return `Capped at FAR ${formatFar(s.far)}×`;
+  if (result.notices.some((n) => n.code === 'highrise.capped') && s.gfaTotal >= 29_500) return 'Capped at 30,000 m² · Road < 18 m';
+  if (!c.design?.buildings.some((b) => b.regime === 'highrise')) return `${fl} fl · Ordinary-building strategy (< 23 m)`;
+  return `Capped at ${fl} fl · 2:1 setback plane`;
+}
+
+/** Plot area, road edges and any one-click recovery for this plot. */
+function PlotInputs() {
+  const result = useApp((s) => s.result);
+  const unit = useApp((s) => s.settings.areaUnit);
+  const connectRoad = useApp((s) => s.connectRoad);
+  const expandBuildingLot = useApp((s) => s.expandBuildingLot);
+  const rec = useRecovery();
+  if (!result) return null;
+  const btn =
+    'sl-focus inline-flex h-[28px] items-center rounded-[5px] border border-ink/75 bg-panel px-2.5 text-[11px] font-medium text-ink transition-colors hover:bg-ink hover:text-panel';
+  return (
+    <section data-testid="plot-inputs" className="mt-4 border-t border-hairline/80 pt-3">
+      <div className="flex items-baseline justify-between">
+        <span className="text-[11px] font-medium text-ink">Plot &amp; road inputs</span>
+        <span className="num text-[11px] text-ink-2">{formatArea(result.plotAreaM2, unit)}</span>
+      </div>
+      <RoadChips />
+      {rec.hug || rec.connect || rec.alley ? (
+        <div className="mt-2.5 space-y-1.5">
+          {rec.hug ? (
+            <div className="rounded-[6px] bg-flag/[0.06] px-2.5 py-2 text-[10.5px] leading-snug text-flag">
+              You outlined a building footprint (~{Math.round(rec.hug.footprintM2).toLocaleString('en-US')} m²) — real parcels include yard &amp; setbacks.
+              <div className="mt-1.5">
+                <button type="button" onClick={() => expandBuildingLot(5)} className={btn}>Expand to parcel (+5 m)</button>
+              </div>
+            </div>
+          ) : null}
+          {rec.connect ? (
+            <button type="button" onClick={() => connectRoad(rec.connect!)} className={btn}>{roadBtn('Connect', rec.connect)}</button>
+          ) : null}
+          {rec.alley ? (
+            <button type="button" onClick={() => connectRoad(rec.alley!.conn)} className={btn}>{roadBtn('Front on', rec.alley.conn)}</button>
+          ) : null}
+          <p className="text-[9.5px] leading-snug text-ink-2">
+            Each action edits the plot or its road tags visibly; the full solve and the independent check then run as usual.
+          </p>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function MetricCell({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="rounded-[7px] border border-hairline/80 bg-paper/45 px-2.5 py-2">
@@ -711,7 +777,7 @@ export function ConceptsPanel() {
   const setSectionOpen = useApp((s) => s.setSectionOpen);
   const concepts = result.concepts;
   const live = useLiveCheck(selectedId ?? 'tower');
-  const [tab, setTab] = useState<'overview' | 'details'>('overview');
+  const [tab, setTab] = useState<'details' | 'rules'>('details');
 
   if (!concepts) {
     return <EmptyHint>Concept designs are still solving in the background.</EmptyHint>;
@@ -788,50 +854,74 @@ export function ConceptsPanel() {
           ) : null;
         })()}
 
-        <div className="mt-3.5 grid grid-cols-2 gap-2">
+        <p data-testid="binding-limit" className="mt-2 text-[11px] font-medium leading-snug text-ink">
+          {bindingLimit(result, activeConcept)}
+        </p>
+
+        <div className="mt-3 grid grid-cols-3 gap-2">
+          <MetricCell label="GFA" value={formatArea(schedule.gfaTotal, unit)} sub={`Net ${formatArea(schedule.netM2, unit)}`} />
+          <MetricCell label="Height" value={formatLength(schedule.heightM)} />
+          <MetricCell label="Floors" value={formatNumber(schedule.floors)} sub="storeys" />
+          <MetricCell label="FAR" value={formatFar(schedule.far)} sub={`cap ${formatFar(result.farCap.total / Math.max(1, result.plotAreaM2))}`} />
           <MetricCell
-            label="Floor Area"
-            value={formatArea(schedule.gfaTotal, unit)}
-            sub={`FAR ${formatFar(schedule.far)} · Net ${formatArea(schedule.netM2, unit)}`}
+            label="OSR"
+            value={`${formatNumber(schedule.gfaTotal > 0 ? (schedule.openSpaceM2 / schedule.gfaTotal) * 100 : 0, 1)}%`}
+            sub="open ÷ GFA"
           />
-          <MetricCell
-            label="Height / Floors"
-            value={`${formatLength(schedule.heightM)}`}
-            sub={`${formatNumber(schedule.floors)} storeys`}
-          />
-          <MetricCell
-            label="Units / Keys"
-            value={formatUnits(schedule.units, schedule.unitsLabel)}
-          />
-          <MetricCell
-            label="Parking"
-            value={`${formatNumber(schedule.parkingProvided)} spaces`}
-            sub={`${formatNumber(schedule.parkingRequired)} required`}
-          />
+          <MetricCell label="Units / Keys" value={formatUnits(schedule.units, schedule.unitsLabel)} />
         </div>
       </section>
 
-      <Segmented
-        value={tab}
-        options={[
-          { value: 'overview', label: 'Overview' },
-          { value: 'details', label: 'Details & Rules' },
-        ]}
-        onChange={(v) => setTab(v as 'overview' | 'details')}
-        ariaLabel="Inspector section"
-        full
-        className="mb-3"
-      />
+      <div role="tablist" aria-label="Inspector section" className="mb-3 flex w-full rounded-[6px] border border-hairline bg-paper/70 p-[2px]">
+        {(['details', 'rules'] as const).map((t) => {
+          const active = tab === t;
+          return (
+            <button
+              key={t}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              data-testid={`tab-${t}`}
+              onClick={() => setTab(t)}
+              className={cn(
+                'sl-focus inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[4px] px-2.5 text-[11px] transition-colors lg:min-h-[26px]',
+                active ? 'bg-panel font-medium text-ink shadow-[0_1px_2px_rgba(28,25,23,0.08)]' : 'text-ink-2 hover:text-ink',
+              )}
+            >
+              {t === 'details' ? (
+                'Details'
+              ) : (
+                <>
+                  {selectedCheck ? (
+                    <span
+                      aria-hidden="true"
+                      className={cn('h-1.5 w-1.5 rounded-full', selectedCheck.pass === selectedCheck.total ? 'bg-pass' : 'bg-fail')}
+                    />
+                  ) : null}
+                  <span className="num">Rules{selectedCheck ? ` · ${selectedCheck.pass}/${selectedCheck.total}` : ''}</span>
+                </>
+              )}
+            </button>
+          );
+        })}
+      </div>
 
-      {tab === 'overview' ? (
-        <div data-testid="concept-tab-overview">
+      {tab === 'details' ? (
+        <div data-testid="concept-tab-details">
+          <Accordion label="Floor area split & schedule" defaultOpen>
+            <FarSplit schedule={schedule} />
+            <AreaScheduleView schedule={schedule} plotAreaM2={result.plotAreaM2} />
+          </Accordion>
+
+          <Accordion label="Section cut" meta="A–A′" open={sectionOpen} onToggle={setSectionOpen}>
+            <Section />
+          </Accordion>
+
           <TunerAccordion key={selected.id} conceptId={selected.id} />
 
-          {selectedCheck ? (
-            <Checklist check={selectedCheck} concept={activeConcept} />
-          ) : (
-            <EmptyHint>Running independent compliance check…</EmptyHint>
-          )}
+          <UnitsAssumptionsFooter label="Legal interpretations & assumptions" parts={['interp', 'units']} />
+
+          <PlotInputs />
 
           {unfit.length > 0 ? (
             <Accordion label={`Other strategies (${unfit.length} don't fit)`}>
@@ -849,17 +939,13 @@ export function ConceptsPanel() {
           ) : null}
         </div>
       ) : (
-        <div data-testid="concept-tab-details">
-          <Accordion label="Floor-area split & schedule" defaultOpen>
-            <FarSplit schedule={schedule} />
-            <AreaScheduleView schedule={schedule} plotAreaM2={result.plotAreaM2} />
-          </Accordion>
-
-          <Accordion label="2:1 Section Cut" meta="A–A′" open={sectionOpen} onToggle={setSectionOpen}>
-            <Section />
-          </Accordion>
-
-          <UnitsAssumptionsFooter defaultOpen label="Units, FAR bonus & assumptions" />
+        <div data-testid="concept-tab-rules">
+          {selectedCheck ? (
+            <Checklist check={selectedCheck} concept={activeConcept} />
+          ) : (
+            <EmptyHint>Running independent compliance check…</EmptyHint>
+          )}
+          <UnitsAssumptionsFooter defaultOpen label="Rainwater FAR bonus" parts={['rain']} testId="rain-bonus" />
         </div>
       )}
     </div>

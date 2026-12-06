@@ -1,7 +1,8 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
-import { GeoJSONSource, LngLatBounds, Map as MapLibreMap, setWorkerUrl } from 'maplibre-gl';
+import { GeoJSONSource, Map as MapLibreMap, setWorkerUrl } from 'maplibre-gl';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { Feature, FeatureCollection, GeoJSON } from 'geojson';
+import { cleanDrawnRing } from '../../app/plotRecovery';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Ring, Vec2 } from '../../contracts/geometry';
 import type { ContextBuilding, PresetPlot } from '../../contracts/site';
@@ -12,7 +13,6 @@ import { studyPlotFromFootprint } from '../../app/buildingPlot';
 import { resolveSite } from '../../data/resolveSite';
 import { PRESETS } from '../site';
 import { cn } from '../cn';
-import { MapSearch, type SearchHit } from './MapSearch';
 
 const EMPTY_FC: FeatureCollection = {
   type: 'FeatureCollection',
@@ -277,7 +277,13 @@ export default function MapView() {
       setHint('Place at least three corners to close your plot.');
       return;
     }
-    enter3DWithPlot(vertices.map(([x, y]) => [x, y] as Vec2));
+    // drop accidental micro-corners and near-straight wobble so one street edge stays one edge
+    const ring = cleanDrawnRing(vertices.map(([x, y]) => [x, y] as Vec2));
+    if (ring.length < 3) {
+      setHint('Those corners almost line up: place at least three distinct corners.');
+      return;
+    }
+    enter3DWithPlot(ring);
   }, [enter3DWithPlot]);
 
   useEffect(() => {
@@ -321,18 +327,6 @@ export default function MapView() {
     },
     [setLawsOpen, setPreset, setView],
   );
-
-  const goTo = useCallback((h: SearchHit) => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (h.kind === 'station') {
-      map.flyTo({ center: worldToLonLat(h.min[0], h.min[1]), zoom: 16.8, duration: 650 });
-      return;
-    }
-    const b = new LngLatBounds(worldToLonLat(h.min[0], h.min[1]), worldToLonLat(h.min[0], h.min[1]));
-    b.extend(worldToLonLat(h.max[0], h.max[1]));
-    map.fitBounds(b, { padding: 80, maxZoom: 17.2, duration: 650 });
-  }, []);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -713,10 +707,6 @@ export default function MapView() {
               </span>
             </div>
 
-            <div className="mt-3">
-              <MapSearch onPick={goTo} />
-            </div>
-
             {hint ? (
               <p className="mt-2.5 rounded-[6px] border border-flag/35 bg-flag/[0.05] px-2.5 py-1.5 text-[11px] leading-snug text-flag">
                 {hint}
@@ -724,7 +714,7 @@ export default function MapView() {
             ) : null}
 
             <div className="mt-3.5 border-t border-hairline/80 pt-3">
-              <div className="mb-2 text-[10px] font-medium text-ink-2">Verified examples</div>
+              <div className="mb-2 text-[10px] font-medium text-ink-2">Examples</div>
               <div className="flex flex-wrap gap-1.5">
                 {EXAMPLE_CHIPS.map((chip) => (
                   <button

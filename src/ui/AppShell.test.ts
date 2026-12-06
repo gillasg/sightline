@@ -37,7 +37,8 @@ describe('AppShell', () => {
     expect(html).toContain('Site &amp; Roads');
     expect(html).toContain('data-testid="toolbar-map"');
     expect(html).not.toContain('Pick building');
-    expect(html).toContain('Draw plot');
+    expect(html).toContain('Map / Draw');
+    expect(html).not.toContain('Draw plot');
     expect(html).toContain('15:00');
   });
 
@@ -46,15 +47,18 @@ describe('AppShell', () => {
     expect(html).not.toContain('Selected strategy');
     expect(html).toContain('Max-Yield Tower');
     expect(html).not.toContain('Sukhumvit Tower');
-    expect(html).toContain('Compliance checklist');
+    // Details tab first: binding limit, schedule, tuner, plot inputs; checklist sits behind Rules · n/n
+    expect(html).toContain('data-testid="binding-limit"');
+    expect(html).toContain('data-testid="tab-rules"');
+    expect(html).toContain('Plot &amp; road inputs');
     expect(html).toContain('Tune massing');
     expect(html).toContain('Compare');
   });
 
-  it('renders the wall-footprint notice and +6 m lot margin CTA when studying a picked building', () => {
+  it('renders the wall-footprint notice and expand-to-parcel CTA when studying a picked building', () => {
     const html = renderWithState({ view: '3d', mode: 'concepts', hasEntered3D: true, plotFromBuilding: true });
     expect(html).toContain('wall outline (not full lot)');
-    expect(html).toContain('+6 m lot margin');
+    expect(html).toContain('Expand to parcel (+5 m)');
   });
 
   it('renders the docked Laws & Plan drawer organized by the four Bangkok statutes', () => {
