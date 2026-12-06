@@ -63,7 +63,6 @@ export function growthLimit(result: EngineResult): string | null {
  */
 export function UnitsAssumptionsFooter({ defaultOpen = false, label = 'Units & assumptions' }: { defaultOpen?: boolean; label?: string } = {}) {
   const [open, setOpen] = useState(defaultOpen);
-  const presetId = useApp((s) => s.presetId);
   const settings = useApp((s) => s.settings);
   const setSettings = useApp((s) => s.setSettings);
   const setAreaUnit = useApp((s) => s.setAreaUnit);
@@ -165,7 +164,7 @@ export function UnitsAssumptionsFooter({ defaultOpen = false, label = 'Units & a
               {why ? (
                 <p data-testid="far-not-binding" className="rounded-[4px] bg-flag/[0.07] px-2 py-1.5 text-[10px] leading-snug text-flag">
                   Currently limited by {why} rather than FAR, so {settings.rainBonusPct > 0 ? 'the bonus adds no floors here' : 'a FAR bonus would add no floors here'}.
-                  {presetId !== 'soi26' ? ' Try a larger plot on a wider road (or the Soi 26 example) to see extra FAR add floors.' : ''}
+                  {' '}Try a larger plot on a wider road to see extra FAR add floors.
                 </p>
               ) : null}
               <p className="text-[9.5px] leading-snug text-ink-2">
