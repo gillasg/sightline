@@ -102,7 +102,7 @@ export function solveEnvelope(input: EngineInput): EngineResult {
   const p = prepare(input, g.ring, notices);
   const { ctx, far, ord, hr } = p;
   if (p.access.gfaCapM2) notices.push({ severity: 'info', code: 'highrise.capped', text: `High-rise capped at ${Math.round(p.access.gfaCapM2).toLocaleString('en-US')} m²: an 18 m road is needed above that (MR 33 §2).` });
-  if (!ctx.roadEdges.length) notices.push({ severity: 'warn', code: 'road.none', text: 'No public road frontage found: high-rise fails; tap an edge to mark it as a road.' });
+  if (!ctx.roadEdges.length) notices.push({ severity: 'warn', code: 'road.none', text: `Capped at ${p.ord.envelope.floors} fl (23 m) — no public road touches this plot (MR 33 §2).` });
   for (const e of ctx.roadEdges) {
     if (e.road.planned) notices.push({ severity: 'info', code: 'road.planned', text: `Planned widening on ${e.road.name}: setbacks and the height plane use the ${e.road.planned.width} m ROW line (Plan §36).` });
     if (e.road.rowSource === 'measured') notices.push({ severity: 'warn', code: 'road.measured', text: `${e.road.name}: ROW measured from the road surface, not official. Confirm.` });

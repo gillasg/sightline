@@ -18,7 +18,7 @@ export const COLORS = {
   pass: 0x5c7854,
   passTint: 0xdce6d6,
   flag: 0x9e7832,
-  card: 0xc9c8c4, // context walls: matte mid-grey so the proposal reads brighter (roofs in shader)
+  card: 0xb6bdc6, // context walls: cool matte architectural grey, so the proposal reads first
   ground: 0xece9e2, // bright architectural paper ground
   road: 0xd8d5ce, // clean pale warm-slate roads
   roadAbut: 0xcfcbc2, // abutting frontage road ROW
@@ -38,10 +38,10 @@ export const COLORS = {
  */
 const TYPE_COLORS: Record<BuildingType, { skin: number; base: number; parking: number; crown: number; parapet: number }> = {
   // one calm study-model palette: warm alabaster / pale limestone + misty-slate glass
-  condo: { skin: 0xf4f2ee, base: 0xe4dfd6, parking: 0xe2ded6, crown: 0xe6e2da, parapet: 0xf6f4f0 },
-  hotel: { skin: 0xece8e0, base: 0xddd8ce, parking: 0xe0dcd3, crown: 0xe2ddd4, parapet: 0xf2efe9 },
-  office: { skin: 0xc7d4df, base: 0xd8e1e8, parking: 0xdcdcda, crown: 0xd5dce2, parapet: 0xeef1f3 },
-  retail: { skin: 0xece6dc, base: 0xe2dcd1, parking: 0xe0dbd2, crown: 0xe3ddd3, parapet: 0xf3efe8 },
+  condo: { skin: 0xfaf7f2, base: 0xe4dfd6, parking: 0xe2ded6, crown: 0xe6e2da, parapet: 0xf6f4f0 },
+  hotel: { skin: 0xf6f2eb, base: 0xddd8ce, parking: 0xe0dcd3, crown: 0xe2ddd4, parapet: 0xf2efe9 },
+  office: { skin: 0x506980, base: 0xd8e1e8, parking: 0xdcdcda, crown: 0xd5dce2, parapet: 0xeef1f3 },
+  retail: { skin: 0xf5f0e8, base: 0xe2dcd1, parking: 0xe0dbd2, crown: 0xe3ddd3, parapet: 0xf3efe8 },
 };
 
 function hatchMaterial(base: number, line: number, spacing: number, opacity: number): THREE.ShaderMaterial {

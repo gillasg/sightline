@@ -81,7 +81,7 @@ export function shophouseOpenNote(c: Concept, plotAreaM2: number): { short: stri
   const parked = c.design.parking.surface;
   return {
     short: `Row ≤ 24 m deep · ${openPct}% left open`,
-    full: `Not a layout bug: the shophouse form caps a row at 24 m deep plus a 3 m rear lane (MR 55), built along one frontage, so ${openPct}% of this plot stays open for the row's ${parked} surface parking space${parked === 1 ? '' : 's'} and permeable ground. For more floor area here, compare the Retail Block.`,
+    full: `The shophouse form caps a row at 24 m deep plus a 3 m rear lane (MR 55), built along one frontage, so ${openPct}% of this plot stays open for the row's ${parked} surface parking space${parked === 1 ? '' : 's'} and permeable ground. For more floor area here, compare the Retail Block.`,
   };
 }
 
@@ -95,7 +95,9 @@ export function conceptTagline(c: Concept): string {
     case 'tower-slim':
       return 'Slimmer tower plate for daylight and views, with a podium roof terrace.';
     case 'lowrise-block':
-      return `${fl}-floor block under 23 m staying within ordinary-building rules.`;
+      return /^Compact/.test(c.name)
+        ? `Compact single-loaded block (< 12 m plate width), ${fl} floors under ordinary-building rules.`
+        : `${fl}-floor block under 23 m staying within ordinary-building rules.`;
     case 'lowrise-cluster':
       return `${n} low ${fl}-floor blocks around shared open ground under ordinary code.`;
     case 'courtyard':

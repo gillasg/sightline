@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import { nearestRoadConnection } from '../../app/connectRoad';
 import type { BuildingType } from '../../contracts/engine';
 import { useApp } from '../../app/store';
 import { cn } from '../cn';
-import { plain } from '../format';
+import { formatNumber, plain, shortRoad } from '../format';
 
 export function Notices() {
   const notices = useApp((s) => s.result?.notices ?? []);
@@ -17,6 +18,14 @@ export function Notices() {
   const buildingType = useApp((s) => s.buildingType);
   const setBuildingType = useApp((s) => s.setBuildingType);
   const setView = useApp((s) => s.setView);
+  const connectNearestRoad = useApp((s) => s.connectNearestRoad);
+  const siteRoads = useApp((s) => s.site.roads);
+  const allRoads = useApp((s) => s.roads);
+  const hasRoadNone = notices.some((n) => n.code === 'road.none');
+  const connect = useMemo(
+    () => (hasRoadNone ? nearestRoadConnection(plot, [...siteRoads, ...allRoads]) : null),
+    [hasRoadNone, plot, siteRoads, allRoads],
+  );
   // Dismissed notice keys belong to one plot / preset / type; any change brings every warning back.
   const [dismissed, setDismissed] = useState<{ plot: unknown; presetId: string; type: BuildingType; keys: string[] }>({ plot: null, presetId: '', type: 'condo', keys: [] });
   const current = dismissed.plot === plot && dismissed.presetId === presetId && dismissed.type === buildingType ? dismissed.keys : [];
@@ -62,6 +71,19 @@ export function Notices() {
             {notice.severity === 'error' ? '✗' : notice.severity === 'warn' ? '!' : 'i'}
           </span>
           <span className="min-w-0 flex-1">{plain(notice.text)}</span>
+          {notice.code === 'road.none' && connect ? (
+            <span className="-my-0.5 inline-flex shrink-0 items-center gap-2">
+              <span className="hidden text-[10px] text-ink-2 xl:inline">or click a plot edge to assign road frontage</span>
+              <button
+                type="button"
+                data-testid="connect-road"
+                onClick={connectNearestRoad}
+                className="sl-focus inline-flex h-[22px] items-center rounded-[4px] border border-current/40 bg-panel px-2 text-[10px] font-medium hover:bg-paper"
+              >
+                {connect.road.name ? `Connect ${shortRoad(connect.road.name)}` : 'Connect nearest road'} ({formatNumber(connect.road.rowWidth)} m)
+              </button>
+            </span>
+          ) : null}
           {notice.code === 'plot.outside-y10' ? (
             <button
               type="button"

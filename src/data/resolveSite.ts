@@ -193,8 +193,9 @@ interface RoadMatch {
 }
 
 /**
- * Score every road as a frontage for edge a→b. The near ROW line must be
- * within ~3 m of the edge along at least 60% of samples, and the road must be
+ * Score every road as a frontage for edge a→b. Roads are centrelines, so the edge is
+ * compared with the near ROW (curb) line at rowWidth / 2: it must sit from 3 m inside it
+ * to 7 m behind it (a plot drawn along the sidewalk) along at least 60% of samples, and the road must be
  * roughly parallel (angle < 25°) for at least 60% of samples.
  */
 function scoreEdge(a: Vec2, b: Vec2, roads: Road[]): RoadMatch[] {
@@ -220,12 +221,14 @@ function scoreEdge(a: Vec2, b: Vec2, roads: Road[]): RoadMatch[] {
       angles.push(angleBetweenDeg(ex, ey, near.dir[0], near.dir[1]));
     }
     const n = samples.length;
-    const fitN = ds.filter((d) => Math.abs(d - half) <= 3).length;
+    const fitN = ds.filter((d) => d >= half - 3 && d <= half + 7).length;
     const parN = angles.filter((ang) => ang < 25).length;
     if (fitN / n < 0.6 || parN / n < 0.6) continue;
 
     const avgD = mean(ds);
-    const fit = clamp01(1 - Math.abs(avgD - half) / 3);
+    // full marks within 1 m of the curb, fading to 0 at 3 m inside / 8 m behind it
+    const off = avgD - half;
+    const fit = clamp01(1 - Math.max(0, off < 0 ? -off - 1 : off - 1) / (off < 0 ? 2 : 7));
     const align = clamp01(1 - median(angles) / 25);
     const cover = Math.min(fitN, parN) / n;
     const score = 0.45 * fit + 0.25 * align + 0.3 * cover;

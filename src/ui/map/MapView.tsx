@@ -190,6 +190,13 @@ function ActionButton({
   );
 }
 
+function polyArea(v: readonly (readonly number[])[]): number | null {
+  if (v.length < 3) return null;
+  let a = 0;
+  for (let i = 0; i < v.length; i++) a += v[i][0] * v[(i + 1) % v.length][1] - v[(i + 1) % v.length][0] * v[i][1];
+  return Math.abs(a) / 2;
+}
+
 export default function MapView() {
   const plot = useApp((s) => s.plot);
   const hasEntered3D = useApp((s) => s.hasEntered3D);
@@ -216,6 +223,12 @@ export default function MapView() {
   const [vertexCount, setVertexCount] = useState(0);
   const [hint, setHint] = useState<string | null>(null);
   const [drawVersion, setDrawVersion] = useState(0);
+  // live area of the corners placed so far (closed polygon), m²; null under 3 corners
+  const [draftArea, setDraftArea] = useState<number | null>(null);
+  const bumpDraw = () => {
+    setDraftArea(polyArea(verticesRef.current));
+    setDrawVersion((v) => v + 1);
+  };
   const [mapError, setMapError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -238,7 +251,7 @@ export default function MapView() {
         setVertexCount(0);
         setHint(null);
         setDrawing(true);
-        setDrawVersion((v) => v + 1);
+        bumpDraw();
         state.clearMapStartDraw();
       }
     });
@@ -251,7 +264,7 @@ export default function MapView() {
       setHint(null);
       verticesRef.current = [];
       setVertexCount(0);
-      setDrawVersion((v) => v + 1);
+      bumpDraw();
       setLawsOpen(false);
       setView('3d');
     },
@@ -274,14 +287,14 @@ export default function MapView() {
   const undo = useCallback(() => {
     verticesRef.current = verticesRef.current.slice(0, -1);
     setVertexCount(verticesRef.current.length);
-    setDrawVersion((v) => v + 1);
+    bumpDraw();
   }, []);
 
   const clear = useCallback(() => {
     verticesRef.current = [];
     setVertexCount(0);
     setHint(null);
-    setDrawVersion((v) => v + 1);
+    bumpDraw();
   }, []);
 
   const startDraw = useCallback(() => {
@@ -289,7 +302,7 @@ export default function MapView() {
     setVertexCount(0);
     setHint(null);
     setDrawing(true);
-    setDrawVersion((v) => v + 1);
+    bumpDraw();
   }, []);
 
   const cancelDraw = useCallback(() => {
@@ -297,7 +310,7 @@ export default function MapView() {
     setHint(null);
     verticesRef.current = [];
     setVertexCount(0);
-    setDrawVersion((v) => v + 1);
+    bumpDraw();
   }, []);
 
   const pickPreset = useCallback(
@@ -532,7 +545,7 @@ export default function MapView() {
         }
         verticesRef.current = [...vertices, world];
         setVertexCount(verticesRef.current.length);
-        setDrawVersion((v) => v + 1);
+        bumpDraw();
         return;
       }
 
@@ -645,8 +658,15 @@ export default function MapView() {
           <div>
             <div className="flex items-baseline justify-between gap-2">
               <span className="text-[13px] font-semibold text-ink">Draw custom plot</span>
-              <span className="num text-[11px] text-ink-2">{vertexCount} corners</span>
+              <span data-testid="draw-readout" className="num text-[11px] text-ink-2">
+                {vertexCount} corners{draftArea !== null ? ` · ${Math.round(draftArea).toLocaleString('en-US')} m²` : ''}
+              </span>
             </div>
+            {draftArea !== null && draftArea < 80 ? (
+              <p data-testid="draw-small-warning" className="mt-1 text-[11px] font-medium leading-snug text-flag">
+                Very small plot — setbacks may leave no buildable area
+              </p>
+            ) : null}
             <p className="mt-1 text-[11.5px] leading-snug text-ink-2">
               Click corners inside the shaded <span className="font-medium text-flag">Zone Y.10</span> area. Double-click or click the first point to finish.
             </p>

@@ -198,7 +198,7 @@ GPU frame rate on real desktop and mobile devices has not been measured.
 
 ## Tests
 
-- **353 tests across 24 files** (Vitest): law numbers, envelope, resolver,
+- **359 tests across 25 files** (Vitest): law numbers, envelope, resolver,
   tiles, road names, formatting, UI registry, sun helpers, an app smoke test, a
   regression test that road tags stay on the right edge when the plot guard
   merges, drops or re-winds vertices, the live tuner (untouched at its own
@@ -211,7 +211,7 @@ GPU frame rate on real desktop and mobile devices has not been measured.
   every single what-if rule toggle across all 4 presets and 4 building types.
 - **Golden checker cases** (D1–D6) with hand-worked expected values.
 - **Fuzz:** 200 random plots (convex, concave, star, sliver, tiny and very large)
-  across all four building types gave 510 designs (all seven recipes, including
+  across all four building types gave 519 designs (all seven recipes, including
   Slim Point Tower and Courtyard), none of which crashed, went non-finite, left
   the plot or exceeded FAR. The independent checker passes **510 of 510 (100%)**,
   including the 6 m fire-road ring on acute-corner plots and the 10 × 10 m roof

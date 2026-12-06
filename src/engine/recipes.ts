@@ -775,11 +775,11 @@ function shrinkTo(fp: P64, target: number, minW: number): P64 {
   return best;
 }
 
-export function lowriseBlockRecipe(env: RecipeEnv): Concept {
+export function lowriseBlockRecipe(env: RecipeEnv, maxFloors = Infinity): Concept {
   const tops = lowriseFloors(env);
-  const top = env.ord.raw[Math.min(env.ord.raw.length, tops.length) - 1];
+  const top = env.ord.raw[Math.min(env.ord.raw.length, tops.length, maxFloors) - 1];
   if (!top) return concept(env, 'lowrise-block', 'Low-Rise Single Block', null, 'No buildable area under 23 m');
-  const n = Math.min(env.ord.raw.length, tops.length);
+  const n = Math.min(env.ord.raw.length, tops.length, maxFloors);
   const H = tops[n - 1];
   const baseFp = clean(opening(top, env.s.minPlateWidthM));
   if (areaM2(baseFp) < 50) return concept(env, 'lowrise-block', 'Low-Rise Single Block', null, `No floor plate ≥ ${env.s.minPlateWidthM} m wide fits`);
@@ -1073,11 +1073,33 @@ export function shophouseRecipe(env: RecipeEnv, unitLimit = Infinity, storeyCap 
   return c;
 }
 
+/**
+ * Low-rise block, falling back to a compact single-loaded plate (down to 5 m wide) when no
+ * plate of the design minimum fits, so small real plots (150–400 m²) still get a building.
+ * Plate width is a design assumption, not law; the checker reports it as info only.
+ */
+export function lowriseWithCompact(env: RecipeEnv): Concept {
+  const c = lowriseBlockRecipe(env);
+  if (c.status === 'ok') return c;
+  const full = Math.min(env.ord.raw.length, lowriseFloors(env).length);
+  // widest plate first; on a narrow road the 2:1 plane squeezes the top floors, so step storeys down too
+  for (const w of [10, 8, 6, 5]) {
+    if (w >= env.s.minPlateWidthM) continue;
+    let k: Concept | null = null;
+    for (let n = full; n >= 2 && !(k && k.status === 'ok'); n--) k = lowriseBlockRecipe({ ...env, s: { ...env.s, minPlateWidthM: w } }, n);
+    if (k && k.status === 'ok') {
+      const note = `Compact single-loaded block (< ${env.s.minPlateWidthM} m plate width)`;
+      return { ...k, name: 'Compact Low-Rise Block', reason: [note, k.reason].filter(Boolean).join(' · ') };
+    }
+  }
+  return c;
+}
+
 // ---------------------------------------------------------------------------
 // 5. Low-rise retail block (zoning cap on business area)
 // ---------------------------------------------------------------------------
 export function retailBlockRecipe(env: RecipeEnv): Concept {
-  let c = lowriseBlockRecipe(env);
+  let c = lowriseWithCompact(env);
   if (c.status !== 'ok' && env.s.minPlateWidthM > 12) {
     c = lowriseBlockRecipe({ ...env, s: { ...env.s, minPlateWidthM: 12 } });
     if (c.status === 'ok') c.reason = [c.reason, `Plates narrower than your ${env.s.minPlateWidthM} m retail minimum (12 m used)`].filter(Boolean).join(' · ');
@@ -1088,7 +1110,7 @@ export function retailBlockRecipe(env: RecipeEnv): Concept {
 // ---------------------------------------------------------------------------
 export function runRecipes(env: RecipeEnv): Concept[] {
   if (env.type === 'retail') return [shophouseRecipe(env), retailBlockRecipe(env), courtyardRetail(env)];
-  return [towerRecipe(env), towerRecipe(env, true), lowriseBlockRecipe(env), clusterWithFallback(env), courtyardRecipe(env)];
+  return [towerRecipe(env), towerRecipe(env, true), lowriseWithCompact(env), clusterWithFallback(env), courtyardRecipe(env)];
 }
 
 /** Courtyard retail; on tight plots retries with 12 m arms (a design assumption, flagged — not law). */

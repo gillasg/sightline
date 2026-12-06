@@ -252,6 +252,7 @@ export function shortConceptName(name: string): string {
   return displayConceptName(name)
     .replace(/^Low-Rise\s+/i, '')
     .replace(/^Slim Point Tower$/i, 'Slim Tower')
+    .replace(/^Compact Low-Rise Block$/i, 'Compact Block')
     .replace(/^Courtyard (Mid-Rise|Retail)$/i, 'Courtyard')
     .replace(/\s+/g, ' ')
     .trim();

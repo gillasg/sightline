@@ -4,6 +4,7 @@
  * from their fixture; every change then goes to the engine worker.
  */
 import { create } from 'zustand';
+import { nearestRoadConnection } from './connectRoad';
 import type { Ring } from '../contracts/geometry';
 import type {
   AreaUnit, BuildingType, CheckResult, Concept, ConceptKind, EdgeOverride, EngineInput, EngineResult, Regime, Settings, TuneOut, TuneParams,
@@ -118,6 +119,8 @@ export interface AppState {
   setInterpretation<K extends keyof Interpretations>(k: K, v: Interpretations[K]): void;
   toggleRuleOff(id: RuleId): void;
   setOverride(o: EdgeOverride): void;
+  /** Tag the plot edge nearest to the closest public road as its frontage (no-frontage fix). */
+  connectNearestRoad(): void;
   clearOverride(edgeIndex: number): void;
   setAreaUnit(u: AreaUnit): void;
   setMode(m: Mode): void;
@@ -338,6 +341,17 @@ export const useApp = create<AppState>((set, get) => {
     setOverride(o) {
       const rest = get().overrides.filter((x) => x.edgeIndex !== o.edgeIndex);
       bump({ overrides: [...rest, o] });
+    },
+    connectNearestRoad() {
+      const st = get();
+      const c = nearestRoadConnection(st.plot, [...st.site.roads, ...st.roads]);
+      if (!c) {
+        set({ flash: 'No public road found within 250 m of this plot.' });
+        return;
+      }
+      const roads = st.site.roads.some((r) => r.id === c.road.id) ? st.site.roads : [...st.site.roads, c.road];
+      const rest = st.overrides.filter((x) => x.edgeIndex !== c.edgeIndex);
+      bump({ site: { ...st.site, roads }, overrides: [...rest, { edgeIndex: c.edgeIndex, kind: 'road', roadId: c.road.id }] });
     },
     clearOverride(i) {
       bump({ overrides: get().overrides.filter((x) => x.edgeIndex !== i) });

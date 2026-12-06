@@ -66,53 +66,47 @@ const rgb = (hex: number) => {
 function skin(kind: FacadeKind): string {
   switch (kind) {
     case 'condo':
-      // ivory travertine slab edges + recessed bronze-charcoal glazing + balcony shadow under each slab
+      // alabaster slab bands (25% of each floor) over recessed slate glazing, slim piers every 3.3 m
       return `
-  float slab = slBand(slZ, slH, 0.0, 0.38);
-  float shadow = slBand(slZ, slH, 0.38, 0.72) * 0.55;
-  float bay = slLine(slAlong, 3.3, 0.16);
-  float glz = (1.0 - slab) * (1.0 - bay) * slFadeZ;
-  vec3 glassC = mix(${rgb(0x9fb0bd)}, ${rgb(0xc7d4df)}, smoothstep(0.2, 1.0, slFz)) * (0.97 + 0.05 * slHash(floor(slAlong / 3.3) + floor(slZ / slH) * 7.0));
-  slCol = mix(diffuseColor.rgb, glassC, glz * 0.9);
-  slCol *= 1.0 - shadow * (1.0 - slab) * slFadeZ * 0.25;
+  float slab = slBand(slZ, slH, 0.0, 0.25 * slH);
+  float bay = slLine(slAlong, 3.3, 0.14) * slFade(slAlong, 3.3);
+  // far away the bands merge: show their average instead of fading the glass out
+  float glz = mix(0.7, (1.0 - slab) * (1.0 - bay), slFadeZ);
+  vec3 glassC = mix(${rgb(0x435b72)}, ${rgb(0x506980)}, smoothstep(0.2, 1.0, slFz)) * (0.96 + 0.08 * slHash(floor(slAlong / 3.3) + floor(slZ / slH) * 7.0));
+  slCol = mix(diffuseColor.rgb, glassC, glz);
   slGlass = glz;`;
     case 'hotel':
-      // champagne limestone vertical fins + dark bronze ribbon glazing between spandrels
+      // pale limestone vertical fins over slate ribbon glazing between alabaster spandrels
       return `
-  float fin = slLine(slAlong, 1.2, 0.17) * slFade(slAlong, 1.2);
-  float span = slBand(slZ, slH, 0.0, 0.62);
-  float glz = (1.0 - fin) * (1.0 - span) * slFadeZ;
-  vec3 glassC = mix(${rgb(0xa7b7c4)}, ${rgb(0xcbd7e1)}, smoothstep(0.2, 1.0, slFz));
-  slCol = mix(diffuseColor.rgb, glassC, glz * 0.92);
-  slCol = mix(slCol, diffuseColor.rgb * 1.03, fin * slFadeZ);
-  slCol *= 1.0 - slLine(slAlong + 0.17, 1.2, 0.05) * slFade(slAlong, 1.2) * 0.08;
+  float fin = slLine(slAlong, 1.2, 0.15) * slFade(slAlong, 1.2);
+  float span = slBand(slZ, slH, 0.0, 0.25 * slH);
+  float glz = mix(0.55, (1.0 - fin) * (1.0 - span), slFadeZ);
+  vec3 glassC = mix(${rgb(0x435b72)}, ${rgb(0x506980)}, smoothstep(0.2, 1.0, slFz));
+  slCol = mix(diffuseColor.rgb, glassC, glz);
   slGlass = glz;`;
     case 'office':
-      // silver-blue curtain wall, slender anodised mullions, spandrel line at each slab
+      // slate-blue curtain wall, razor-thin light aluminium mullions and spandrel lines
       return `
-  float mull = slLine(slAlong, 1.5, 0.045) * slFade(slAlong, 1.5);
-  float span = slBand(slZ, slH, 0.0, 0.85);
-  float spLine = slLine(slZ, slH, 0.05);
-  vec3 sky = mix(${rgb(0xaabdcc)}, ${rgb(0xd5e0e8)}, smoothstep(0.0, 1.0, slFz)) * (0.97 + 0.05 * slHash(floor(slAlong / 1.5) * 3.0 + floor(slZ / slH)));
-  vec3 spanC = ${rgb(0xbcc7cf)};
-  slCol = mix(sky, spanC, span * slFadeZ);
-  slCol = mix(slCol, ${rgb(0xe8ecef)}, max(mull, spLine * slFadeZ) * 0.8);
-  slCol = mix(diffuseColor.rgb, slCol, slFadeZ * 0.96 + 0.04);
-  slGlass = (1.0 - span) * (1.0 - mull) * slFadeZ;`;
+  float mull = slLine(slAlong, 1.5, 0.04) * slFade(slAlong, 1.5);
+  float span = slBand(slZ, slH, 0.0, 0.16 * slH);
+  vec3 glassC = mix(${rgb(0x46607a)}, ${rgb(0x5a7590)}, smoothstep(0.0, 1.0, slFz)) * (0.96 + 0.08 * slHash(floor(slAlong / 1.5) * 3.0 + floor(slZ / slH)));
+  float frame = max(mull, span * slFadeZ);
+  float glz = mix(0.8, 1.0 - frame, slFadeZ);
+  slCol = mix(${rgb(0xe9ecef)}, glassC, glz);
+  slGlass = glz;`;
     case 'retail':
-      // terracotta / sandstone upper facade with punched, dark-framed windows; storefront below ~8 m
+      // pale warm concrete frame with punched slate windows; double-height storefront glazing below ~8 m
       return `
   float pier = 1.0 - slBand(slAlong, 4.2, 1.0, 3.2);
   float sill = 1.0 - slBand(slZ, slH, 0.95, slH - 0.55);
-  float win = (1.0 - pier) * (1.0 - sill) * slFadeZ;
-  slCol = mix(diffuseColor.rgb, ${rgb(0xaebecb)}, win * 0.9);
-  slCol *= 1.0 - slLine(slZ, 0.6, 0.02) * slFade(slZ, 0.6) * 0.08 * (1.0 - win);
+  float win = mix(0.3, (1.0 - pier) * (1.0 - sill), slFadeZ);
+  slCol = mix(diffuseColor.rgb, ${rgb(0x435b72)}, win);
   float store = 1.0 - smoothstep(7.6, 7.9, slY);
   float sBay = slBand(slAlong, 6.0, 0.35, 5.65);
   float fascia = slBand(slY, 1e4, 3.7, 4.6);
-  vec3 storeC = mix(${rgb(0x98aab7)}, ${rgb(0xc7d4df)}, smoothstep(0.2, 3.6, slY));
-  vec3 storeCol = mix(${rgb(0x8d979e)}, storeC, sBay * (1.0 - fascia));
-  storeCol = mix(storeCol, ${rgb(0xf1ece4)}, fascia);
+  vec3 storeC = mix(${rgb(0x3f566c)}, ${rgb(0x506980)}, smoothstep(0.2, 3.6, slY));
+  vec3 storeCol = mix(${rgb(0xe4ded4)}, storeC, sBay * (1.0 - fascia));
+  storeCol = mix(storeCol, ${rgb(0xf6f2eb)}, fascia);
   slCol = mix(slCol, storeCol, store);
   slGlass = max(win, store * sBay * (1.0 - fascia));`;
     case 'condo-base':
@@ -121,13 +115,13 @@ function skin(kind: FacadeKind): string {
   float course = slLine(slY, 0.75, 0.025) * slFade(slY, 0.75);
   float bay = slBand(slAlong, 4.5, 0.6, 3.9) * (1.0 - smoothstep(2.9, 3.1, slY));
   slCol = diffuseColor.rgb * (1.0 - course * 0.07);
-  slCol = mix(slCol, ${rgb(0xa3b3c0)}, bay * 0.9);
+  slCol = mix(slCol, ${rgb(0x4b6379)}, bay * 0.92);
   slGlass = bay;`;
     case 'hotel-base':
       // grand dark-framed lobby: tall bronze-lit glass bays in a dark frame
       return `
   float bay = slBand(slAlong, 3.0, 0.22, 2.78) * slBand(slZ, 1e4, 0.25, max(slH - 0.6, 2.5));
-  vec3 glassC = mix(${rgb(0xa3b4c1)}, ${rgb(0xcad6e0)}, smoothstep(0.0, 4.0, slZ));
+  vec3 glassC = mix(${rgb(0x435b72)}, ${rgb(0x5d778f)}, smoothstep(0.0, 4.0, slZ));
   slCol = mix(diffuseColor.rgb, glassC, bay);
   slGlass = bay;`;
     case 'office-base':
@@ -135,15 +129,15 @@ function skin(kind: FacadeKind): string {
       return `
   float mull = slLine(slAlong, 3.0, 0.05);
   float transom = slLine(slZ, max(slH, 3.0), 0.06);
-  slCol = mix(${rgb(0xaebfca)}, ${rgb(0xe4ecf1)}, smoothstep(0.0, slH * 1.2, slZ));
-  slCol = mix(slCol, ${rgb(0x9aa5ad)}, max(mull, transom));
+  slCol = mix(${rgb(0x4d677f)}, ${rgb(0x6a849b)}, smoothstep(0.0, slH * 1.2, slZ));
+  slCol = mix(slCol, ${rgb(0xe9ecef)}, max(mull, transom));
   slGlass = 1.0 - max(mull, transom);`;
     case 'retail-base':
       return `
   float sBay = slBand(slAlong, 6.0, 0.35, 5.65);
   float fascia = slBand(slZ, 1e4, max(slH - 0.9, 2.4), slH);
-  slCol = mix(${rgb(0x8d979e)}, mix(${rgb(0x98aab7)}, ${rgb(0xc7d4df)}, smoothstep(0.2, 3.6, slZ)), sBay * (1.0 - fascia));
-  slCol = mix(slCol, ${rgb(0xf1ece4)}, fascia);
+  slCol = mix(${rgb(0xe4ded4)}, mix(${rgb(0x3f566c)}, ${rgb(0x506980)}, smoothstep(0.2, 3.6, slZ)), sBay * (1.0 - fascia));
+  slCol = mix(slCol, ${rgb(0xf6f2eb)}, fascia);
   slGlass = sBay * (1.0 - fascia);`;
     case 'louvre':
       return `
@@ -169,7 +163,7 @@ function fragBody(kind: FacadeKind): string {
   float slZ = vWPos.y - vFloor.x;
   float slY = vWPos.y;
   float slFz = fract(slZ / slH);
-  float slFadeZ = slFade(slZ, slH);
+  float slFadeZ = 1.0 - smoothstep(slH / 3.5, slH / 1.8, fwidth(slZ));
   float slAlong = abs(vWNormal.x) > abs(vWNormal.z) ? vWPos.z : vWPos.x;
   vec3 slCol = diffuseColor.rgb;
   float slGlass = 0.0;
@@ -194,7 +188,7 @@ export function patchFacade(mat: THREE.MeshStandardMaterial, kind: FacadeKind): 
         .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, ${rough}, slGlass);`)
         .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.12, slGlass);`);
   };
-  mat.customProgramCacheKey = () => `sl-facade-v4-${kind}`;
+  mat.customProgramCacheKey = () => `sl-facade-v5-${kind}`;
   mat.needsUpdate = true;
 }
 
@@ -219,11 +213,11 @@ export function patchGroundAO(mat: THREE.MeshStandardMaterial): void {
   float slT = clamp(vY / max(vTop, 1.0), 0.0, 1.0);
   float slAO = mix(0.84, 1.0, smoothstep(0.0, 8.0, vY)) * mix(0.985, 1.02, slT);
   vec3 wallCol = diffuseColor.rgb * slAO;
-  vec3 roofCol = vec3(0.835, 0.831, 0.816);
+  vec3 roofCol = vec3(0.776, 0.796, 0.82);
   diffuseColor.rgb = mix(wallCol, roofCol, slIsRoof);`,
       );
   };
-  mat.customProgramCacheKey = () => 'sl-ground-ao-studio-v3';
+  mat.customProgramCacheKey = () => 'sl-ground-ao-studio-v4';
   mat.needsUpdate = true;
 }
 
