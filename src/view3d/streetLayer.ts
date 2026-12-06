@@ -120,7 +120,7 @@ export function buildStreetLayer(roads: NamedRoad[], focus: Focus): { group: THR
   }
   const kg = lineSegmentsGeometry(kerbs);
   if (kg) {
-    const kerbMat = new THREE.LineBasicMaterial({ color: 0xfbf8f2, transparent: true, opacity: 0.9, depthWrite: false });
+    const kerbMat = new THREE.LineBasicMaterial({ color: 0xf6f4ef, transparent: true, opacity: 0.72, depthWrite: false });
     owned.push(kerbMat);
     const lines = new THREE.LineSegments(kg, kerbMat);
     lines.renderOrder = 1;
@@ -150,7 +150,7 @@ export function buildStreetLayer(roads: NamedRoad[], focus: Focus): { group: THR
     const mat = new THREE.MeshBasicMaterial({
       map: lt.tex,
       transparent: true,
-      opacity: 0.62,
+      opacity: 0.52,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -2,

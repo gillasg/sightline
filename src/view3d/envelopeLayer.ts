@@ -112,19 +112,13 @@ export class EnvelopeLayer {
       }
     }
 
-    // ---- Cutaways: hatched bands, focus rule strong ---------------------
+    // ---- Cutaways: museum-quiet by default; only draw when a rule is focused ----
     const hasFocus = !!focusRule && result.cutaways.some((k) => k.ruleId === focusRule);
     for (const c of result.cutaways) {
       const focused = focusRule === c.ruleId;
-      if (hasFocus && !focused) continue; // a focused carve stands alone
-      // idle view stays clean: no carve geometry, only a small label on the silhouette edge
-      if (!focused) {
-        const anchor = edgeAnchor(c.bands, focus);
-        if (anchor) this.cutawayLabels.push({ ruleId: c.ruleId, text: c.label, position: anchor });
-        continue;
-      }
-      const mat = focused ? materials.cutawayStrong : materials.cutawayFaint;
-      const edgeMat = focused ? materials.cutawayEdge : materials.cutawayEdgeFaint;
+      if (!hasFocus || !focused) continue;
+      const mat = materials.cutawayStrong;
+      const edgeMat = materials.cutawayEdge;
       const geoms: THREE.BufferGeometry[] = [];
       const outline: Array<[THREE.Vector3, THREE.Vector3]> = [];
       let topZ = -Infinity;
@@ -150,7 +144,7 @@ export class EnvelopeLayer {
       pre.renderOrder = 6;
       this.cutGroup.add(pre);
       const mesh = new THREE.Mesh(merged, mat);
-      mesh.renderOrder = focused ? 7 : 6;
+      mesh.renderOrder = 7;
       mesh.userData.ruleId = c.ruleId;
       this.cutGroup.add(mesh);
 
@@ -159,7 +153,7 @@ export class EnvelopeLayer {
         if (capGeo) {
           capGeo.computeBoundingSphere();
           const cap = new THREE.Mesh(capGeo, mat);
-          cap.renderOrder = focused ? 7 : 6;
+          cap.renderOrder = 7;
           cap.userData.ruleId = c.ruleId;
           this.cutGroup.add(cap);
         }
@@ -168,13 +162,34 @@ export class EnvelopeLayer {
       const lineGeo = lineSegmentsGeometry(outline);
       if (lineGeo) {
         const lines = new THREE.LineSegments(lineGeo, edgeMat);
-        lines.renderOrder = focused ? 9 : 8;
+        lines.renderOrder = 9;
         this.cutGroup.add(lines);
       }
 
       const anchor = edgeAnchor(c.bands, focus);
       if (anchor) this.cutawayLabels.push({ ruleId: c.ruleId, text: `${c.label} · −${areaText(c.costM2)}`, position: anchor });
     }
+  }
+
+  /** Single crisp 3D annotation for a hovered rule (shown only while actively hovering). */
+  hoverLabelFor(result: EngineResult | null, ruleId: RuleId | null, focus: Focus): CutawayLabel | null {
+    if (!result || !ruleId) return null;
+    const c = result.cutaways.find((k) => k.ruleId === ruleId);
+    if (!c) return null;
+    const anchor = edgeAnchor(c.bands, focus);
+    if (!anchor) return null;
+    const unit = this.areaUnit;
+    const areaText =
+      unit === 'sqwah'
+        ? `${Math.round(c.costM2 / 4).toLocaleString('en-US')} sq wah`
+        : unit === 'sqft'
+          ? `${Math.round(c.costM2 * 10.7639).toLocaleString('en-US')} sq ft`
+          : `${Math.round(c.costM2).toLocaleString('en-US')} m²`;
+    return {
+      ruleId: c.ruleId,
+      text: c.costM2 >= 0.5 ? `${c.label} · −${areaText}` : c.label,
+      position: anchor,
+    };
   }
 
   /** Meshes to raycast for cutaway clicks (the focused carve only; idle carves are labels). */

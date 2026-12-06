@@ -1,7 +1,7 @@
 /**
- * Floating card for a clicked context building: what it is, how its height is known, and
- * a one-click "Use as study plot" that redevelops its footprint live. Esc or a click on
- * open ground dismisses it.
+ * Floating confirmation card for a context building clicked in explicit Pick mode:
+ * shows footprint & height metadata and offers a clean "Use as study plot" action
+ * that switches the site and returns safely to Orbit mode.
  */
 import { useEffect, useMemo } from 'react';
 import { useApp } from '../../app/store';
@@ -11,7 +11,7 @@ import { formatArea } from '../format';
 import { POPOVER_CLASS } from './Primitives';
 import { cn } from '../cn';
 
-const W = 272;
+const W = 276;
 
 export function BuildingCard() {
   const pick = useApp((s) => s.buildingPick);
@@ -19,6 +19,7 @@ export function BuildingCard() {
   const unit = useApp((s) => s.settings.areaUnit);
   const setPick = useApp((s) => s.setBuildingPick);
   const setPlot = useApp((s) => s.setPlot);
+  const setTool = useApp((s) => s.setTool);
 
   useEffect(() => {
     if (!pick) return;
@@ -31,7 +32,7 @@ export function BuildingCard() {
 
   const study = useMemo(() => (pick ? studyPlotFromFootprint(pick.footprint) : null), [pick]);
   const inY10 = useMemo(() => {
-    if (!study?.ok || !siteData) return null; // unknown until the site pack loads
+    if (!study?.ok || !siteData) return null;
     try {
       return resolveSite(study.ring, siteData).zone.fractionInY10 >= 0.5;
     } catch {
@@ -43,8 +44,8 @@ export function BuildingCard() {
   const host = document.querySelector('[data-slot="viewport"]')?.getBoundingClientRect();
   const hw = host?.width ?? window.innerWidth;
   const hh = host?.height ?? window.innerHeight;
-  const left = Math.max(8, Math.min(pick.screen[0] + 14, hw - W - 8));
-  const top = Math.max(64, Math.min(pick.screen[1] + 14, hh - 190));
+  const left = Math.max(12, Math.min(pick.screen[0] + 14, hw - W - 12));
+  const top = Math.max(64, Math.min(pick.screen[1] + 14, hh - 200));
   const storeys = pick.storeys && pick.storeys > 0 ? pick.storeys : null;
   const size = storeys ? `~${formatArea(study.areaM2 * storeys, unit)}` : `${formatArea(study.areaM2, unit)} footprint`;
   const recorded = pick.source === 'bma' && !pick.estimated;
@@ -60,34 +61,45 @@ export function BuildingCard() {
       style={{ left, top, width: W }}
     >
       <div className="flex items-start justify-between gap-2">
-        <div className="text-[12px] leading-snug text-ink">
-          Existing building · {pick.heightM.toFixed(0)} m{storeys ? ` · ${storeys} fl` : ''} · <span className="tabular-nums">{size}</span>
+        <div className="text-[12px] font-medium leading-snug text-ink">
+          Existing building · {pick.heightM.toFixed(0)} m{storeys ? ` · ${storeys} fl` : ''}
         </div>
         <button
           type="button"
           aria-label="Close"
           onClick={() => setPick(null)}
-          className="sl-focus -mr-1 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center text-[14px] text-ink-2 hover:text-ink"
+          className="sl-focus -mr-1 -mt-1 flex h-7 w-7 shrink-0 items-center justify-center rounded-[4px] text-[15px] text-ink-2 hover:bg-paper hover:text-ink"
         >
           ×
         </button>
       </div>
+      <div className="num mt-0.5 text-[11px] text-ink-2">{size}</div>
       <p className="mt-1.5 text-[10.5px] leading-relaxed text-ink-2">
-        {recorded ? 'Recorded BMA flat roof height' : 'Height estimated from OpenStreetMap levels'}. Older buildings may predate current Zone Y.10 rules.
+        {recorded ? 'Recorded BMA roof height' : 'Height estimated from OpenStreetMap levels'}. Older buildings may predate current Zone Y.10 rules.
       </p>
       {outside ? <p className="mt-1.5 text-[10.5px] font-medium text-fail">Outside Zone Y.10</p> : null}
       {!study.ok && study.reason ? <p className="mt-1.5 text-[10.5px] text-ink-2">{study.reason}</p> : null}
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => {
-          setPlot(study.ring, { commit: true });
-          setPick(null);
-        }}
-        className="sl-focus mt-2.5 inline-flex min-h-[40px] w-full items-center justify-center rounded-[2px] border border-ink/70 bg-panel px-3 text-[11px] text-ink hover:bg-paper disabled:cursor-not-allowed disabled:border-hairline disabled:text-ink-2/70 lg:min-h-[30px]"
-      >
-        Use as study plot
-      </button>
+      <div className="mt-3 flex items-center gap-2">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => {
+            setPlot(study.ring, { commit: true });
+            setPick(null);
+            setTool('orbit');
+          }}
+          className="sl-focus inline-flex min-h-[38px] flex-1 items-center justify-center rounded-[6px] bg-ink px-3 text-[11px] font-medium text-panel transition-colors hover:bg-ink/90 disabled:cursor-not-allowed disabled:bg-hairline disabled:text-ink-2 lg:min-h-[30px]"
+        >
+          Use as study plot
+        </button>
+        <button
+          type="button"
+          onClick={() => setPick(null)}
+          className="sl-focus inline-flex min-h-[38px] items-center justify-center rounded-[6px] border border-hairline bg-panel px-2.5 text-[11px] text-ink-2 hover:text-ink lg:min-h-[30px]"
+        >
+          Cancel
+        </button>
+      </div>
     </div>
   );
 }

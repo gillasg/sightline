@@ -34,16 +34,17 @@ import { SectionLayer, type SectionCut3D } from './sectionLayer';
 import { SiteExtrasLayer, type StationPin } from './siteExtrasLayer';
 import { nearestHandle, HANDLE_HIT_RADIUS_PX } from './handles';
 import { SpotlightLayer } from './spotlightLayer';
-import { duskUniform } from './facade';
 import { pickBuilding } from './pick';
 import type { TunedView } from './conceptLayer';
+import { StudioComposer } from './postprocessing';
+import { extrudePolygons, lineSegmentsGeometry, multiPolygonContourSegments } from './geometry';
 
 export interface ViewerOptions {
   onPlotChange(ring: Ring, o: { commit: boolean }): void;
   onRefuse(msg: string): void;
   onPinClick?(ruleId: RuleId): void;
   onCutawayClick?(ruleId: RuleId): void;
-  /** A clean click on a context building (null: a click on empty ground). */
+  /** A clean click on a context building in explicit Pick mode (null: click on empty ground). */
   onBuildingPick?(pick: { building: ContextBuilding; screen: [number, number] } | null): void;
 }
 
@@ -53,6 +54,7 @@ export interface ViewerView {
   selectedConcept: ConceptKind | null;
   focusRule: RuleId | null;
   editable: boolean;
+  tool?: 'orbit' | 'pick';
 }
 
 export interface ViewerStats {
@@ -67,15 +69,14 @@ export interface Viewer {
   setResult(result: EngineResult | null, checks: CheckResult[]): void;
   setView(v: ViewerView): void;
   setSun(date: Date): void;
-  setLighting(kind: 'day' | 'dusk'): void;
   setCamera(kind: 'perspective' | 'axonometric'): void;
   frame(): void;
   setSafeInsets(i: SafeInsets): void;
   setAreaUnit(u: 'm2' | 'sqwah' | 'sqft'): void;
   setSection(cut: SectionCut3D | null): void;
-  /** Canals / water polygons and nearby rail stations (with the plot centre for the 500 m ring). */
+  /** Canals / water polygons (stations kept in signature for stability). */
   setSiteExtras(water: Polygon[], stations: StationPin[], centre: Vec2 | null): void;
-  /** One-shot camera preset: iso (axonometric-style three-quarter), street (eye level from the frontage), top (plan). */
+  /** One-shot camera preset: iso (three-quarter), street (eye level), top (plan). */
   setViewPreset(kind: 'iso' | 'street' | 'top'): void;
   /** Live tuner result for the selected concept (red violating floors), or null. */
   setTuned(t: TunedView | null): void;
@@ -100,30 +101,14 @@ const DEG = Math.PI / 180;
 // Sukhumvit blocks, so the default camera does not start inside a tower.
 const DEFAULT_DIR = new THREE.Vector3(-0.58, 0.95, -0.62).normalize();
 
-// "Day" is the paper-study baseline; "dusk" is a restrained evening read:
-// a lower, warmer key light and a cooler, dimmer hemisphere, with a slightly
-// darker ground tint. No bloom, no gradients, no sky — just light colours.
-// warm cream key sun, cool sky / warm ground bounce: lit faces glow cream, shaded faces read cool stone
+// Crisp architectural studio daylight: sky-tinted hemisphere + soft warm directional sun.
 const DAY_LIGHT = {
-  sun: 0xfff3dc,
-  sunIntensity: 2.3,
-  hemiSky: 0xdce6f2,
-  hemiGround: 0xc8bfa9,
-  hemiIntensity: 1.15,
+  sun: 0xfff5e4,
+  sunIntensity: 2.05,
+  hemiSky: 0xdde7f2,
+  hemiGround: 0xdbd4c8,
+  hemiIntensity: 1.35,
 } as const;
-
-const DUSK_LIGHT = {
-  sun: 0xffc98d,
-  sunIntensity: 1.25,
-  hemiSky: 0xd7dce6,
-  hemiGround: 0xa99f92,
-  hemiIntensity: 0.5,
-  belowIntensity: 0.28,
-  ground: 0xe6dfd1,
-} as const;
-
-/** Twilight paper: a cool, slightly darker sheet so the warm glazing reads at Dusk. */
-const DUSK_SKY = 0xd9dbe0;
 
 export function createViewer(container: HTMLElement, opts: ViewerOptions): Viewer {
   return new ViewerImpl(container, opts);
@@ -133,6 +118,9 @@ class ViewerImpl implements Viewer {
   private container: HTMLElement;
   private opts: ViewerOptions;
   private renderer: THREE.WebGLRenderer;
+  private composer: StudioComposer | null = null;
+  private useAO = false;
+  private aoTimer: number | null = null;
   private scene = new THREE.Scene();
   private perspective: THREE.PerspectiveCamera;
   private ortho: THREE.OrthographicCamera;
@@ -155,12 +143,14 @@ class ViewerImpl implements Viewer {
   private envelopeLayer = new EnvelopeLayer();
   private conceptLayer = new ConceptLayer();
   private spotlight = new SpotlightLayer(this.materials);
+  private spotlightRule: RuleId | null = null;
+  private pickHoverGroup = new THREE.Group();
+  private hoveredBuildingId: string | null = null;
   private tuned: TunedView | null = null;
   private plotLayer: PlotLayer;
 
   private sunLight: THREE.DirectionalLight;
   private hemi: THREE.HemisphereLight;
-  private lighting: 'day' | 'dusk' = 'day';
   private sunAbove = false;
 
   private buildings: ContextBuilding[] = [];
@@ -179,6 +169,7 @@ class ViewerImpl implements Viewer {
     selectedConcept: null,
     focusRule: null,
     editable: true,
+    tool: 'orbit',
   };
   private cameraKind: 'perspective' | 'axonometric' = 'perspective';
   private framed = false;
@@ -211,9 +202,10 @@ class ViewerImpl implements Viewer {
   private pointerDown: { id: number; x: number; y: number; time: number } | null = null;
   private flashTimer: number | null = null;
 
-  // camera-only: redraw the frame, keep the shadow map
+  // camera-only: redraw directly at 60 fps and schedule GTAO ~120 ms after motion settles
   private onControlsChange = (): void => {
     this.dirty = true;
+    this.scheduleAO();
   };
   private onPointerDown = (e: PointerEvent): void => this.handlePointerDown(e);
   private onPointerMove = (e: PointerEvent): void => this.handlePointerMove(e);
@@ -246,9 +238,8 @@ class ViewerImpl implements Viewer {
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     // the sun and the city do not move with the camera: the shadow map is redrawn on demand only
     this.renderer.shadowMap.autoUpdate = false;
-    // filmic tone mapping (zero-cost, no post-processing passes)
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.0;
     const canvas = this.renderer.domElement;
     canvas.style.display = 'block';
     canvas.style.width = '100%';
@@ -257,8 +248,8 @@ class ViewerImpl implements Viewer {
     container.appendChild(canvas);
 
     this.scene.background = new THREE.Color(COLORS.paper);
-    // the city dissolves into the paper towards the far tile edge
-    this.scene.fog = new THREE.Fog(COLORS.paper, 380, 720);
+    // the city dissolves gently into the studio paper towards the far tile edge
+    this.scene.fog = new THREE.Fog(COLORS.paper, 420, 780);
 
     const aspect = width / height;
     this.perspective = new THREE.PerspectiveCamera(30, aspect, 0.5, 9000);
@@ -293,9 +284,9 @@ class ViewerImpl implements Viewer {
     this.scene.add(ground);
 
     // ---- light ----------------------------------------------------------
-    this.hemi = new THREE.HemisphereLight(0xfffdf6, 0xd9d1c3, 0.85);
+    this.hemi = new THREE.HemisphereLight(DAY_LIGHT.hemiSky, DAY_LIGHT.hemiGround, DAY_LIGHT.hemiIntensity);
     this.scene.add(this.hemi);
-    this.sunLight = new THREE.DirectionalLight(0xfff2dd, 1.9);
+    this.sunLight = new THREE.DirectionalLight(DAY_LIGHT.sun, DAY_LIGHT.sunIntensity);
     this.sunLight.castShadow = true;
     this.sunLight.target.position.set(0, 0, 0);
     this.scene.add(this.sunLight, this.sunLight.target);
@@ -305,6 +296,7 @@ class ViewerImpl implements Viewer {
     this.sunLight.shadow.normalBias = 0.35;
     this.updateShadowBounds();
 
+    this.pickHoverGroup.name = 'pick-hover';
     this.plotLayer = new PlotLayer(this.materials);
     this.scene.add(
       this.extras.group,
@@ -315,8 +307,18 @@ class ViewerImpl implements Viewer {
       this.conceptLayer.group,
       this.plotLayer.group,
       this.spotlight.group,
+      this.pickHoverGroup,
     );
     this.conceptLayer.group.visible = false;
+
+    this.composer = StudioComposer.tryCreate(
+      this.renderer,
+      this.scene,
+      this.perspective,
+      width,
+      height,
+      this.small,
+    );
 
     this.labels = new LabelLayer(container);
     this.markLabels = new LabelLayer(container);
@@ -324,6 +326,7 @@ class ViewerImpl implements Viewer {
     this.measureLabels = new LabelLayer(container);
     this.setSun(new Date());
     this.setCamera('perspective');
+    this.scheduleAO();
 
     // ---- resize + input -------------------------------------------------
     if (typeof ResizeObserver !== 'undefined') {
@@ -364,6 +367,7 @@ class ViewerImpl implements Viewer {
     this.width = w;
     this.height = h;
     this.renderer.setSize(w, h);
+    this.composer?.setSize(w, h, this.renderer.getPixelRatio());
     this.perspective.aspect = w / h;
     this.perspective.updateProjectionMatrix();
     this.updateOrthoFrustum();
@@ -372,9 +376,22 @@ class ViewerImpl implements Viewer {
     this.invalidate();
   }
 
+  private scheduleAO(): void {
+    if (!this.composer?.available) return;
+    this.useAO = false;
+    if (this.aoTimer !== null) window.clearTimeout(this.aoTimer);
+    this.aoTimer = window.setTimeout(() => {
+      this.aoTimer = null;
+      if (this.disposed) return;
+      this.useAO = true;
+      this.dirty = true;
+    }, 120);
+  }
+
   private invalidate(): void {
     this.dirty = true;
     this.shadowDirty = true;
+    this.scheduleAO();
   }
 
   /**
@@ -472,22 +489,34 @@ class ViewerImpl implements Viewer {
   setView(v: ViewerView): void {
     if (this.disposed) return;
     const prev = this.view;
+    const nextTool = v.tool ?? 'orbit';
     this.view = {
       mode: v.mode,
       regime: v.regime,
       selectedConcept: v.selectedConcept,
       focusRule: v.focusRule,
       editable: v.editable,
+      tool: nextTool,
     };
     this.plotLayer.setEditable(v.editable);
     if (!v.editable) this.cancelDrag(true);
+    if (nextTool !== 'pick') {
+      this.clearPickHover();
+      if (!this.drag) this.renderer.domElement.style.cursor = '';
+    } else if (!this.drag) {
+      this.renderer.domElement.style.cursor = 'crosshair';
+    }
 
     const relayout = prev.regime !== v.regime || prev.focusRule !== v.focusRule;
     const remass =
       prev.selectedConcept !== v.selectedConcept || prev.mode !== v.mode || prev.regime !== v.regime;
     if (relayout) this.rebuildEnvelope();
-    if (v.mode !== 'allowed') this.spotlight.set(null, this.result, v.regime, this.focus);
-    else if (prev.regime !== v.regime) this.spotlight.refresh(this.result, v.regime, this.focus);
+    if (v.mode !== 'allowed') {
+      this.spotlightRule = null;
+      this.spotlight.set(null, this.result, v.regime, this.focus);
+    } else if (prev.regime !== v.regime) {
+      this.spotlight.refresh(this.result, v.regime, this.focus);
+    }
     if (remass) this.rebuildConcepts();
     this.envelopeLayer.setVisible(v.mode === 'allowed');
     this.conceptLayer.setVisible(v.mode === 'concepts');
@@ -510,9 +539,15 @@ class ViewerImpl implements Viewer {
 
   setSpotlight(rule: RuleId | null): void {
     if (this.disposed) return;
-    // only the What's-allowed view carries the envelope the rules are drawn against
     const r = this.view.mode === 'allowed' ? rule : null;
-    if (this.spotlight.set(r, this.result, this.view.regime, this.focus)) this.dirty = true;
+    const labelChanged = r !== this.spotlightRule;
+    this.spotlightRule = r;
+    const spotChanged = this.spotlight.set(r, this.result, this.view.regime, this.focus);
+    if (labelChanged) this.refreshLabels();
+    if (spotChanged) {
+      this.dirty = true;
+      this.scheduleAO();
+    }
   }
 
   setSun(date: Date): void {
@@ -530,54 +565,29 @@ class ViewerImpl implements Viewer {
     this.invalidate();
   }
 
-  setLighting(kind: 'day' | 'dusk'): void {
-    if (this.disposed || kind === this.lighting) return;
-    this.lighting = kind;
-    this.applyLighting();
-    this.invalidate();
-  }
-
-  /**
-   * Light colours/intensities for the current lighting + sun state. Only
-   * colours and intensities change here — the sun position and shadow direction
-   * always follow the chosen time.
-   */
+  /** Crisp architectural daylight only; sun position follows the chosen time of day. */
   private applyLighting(): void {
-    const dusk = this.lighting === 'dusk';
-    // dusk: a cool twilight paper behind the model, and warm light in the glazed bays
-    duskUniform.value = dusk ? 1 : 0;
-    const sky = dusk ? DUSK_SKY : COLORS.paper;
-    if (this.scene.background instanceof THREE.Color) this.scene.background.setHex(sky);
-    (this.scene.fog as THREE.Fog | null)?.color.setHex(sky);
+    if (this.scene.background instanceof THREE.Color) this.scene.background.setHex(COLORS.paper);
+    (this.scene.fog as THREE.Fog | null)?.color.setHex(COLORS.paper);
+    this.materials.ground.color.setHex(COLORS.ground);
     if (!this.sunAbove) {
       this.sunLight.intensity = 0;
       this.sunLight.castShadow = false;
-      this.hemi.intensity = dusk ? DUSK_LIGHT.belowIntensity : 0.42;
-      this.materials.ground.color.setHex(dusk ? DUSK_LIGHT.ground : COLORS.ground);
+      this.hemi.intensity = 0.65;
       return;
     }
-    if (dusk) {
-      this.sunLight.color.setHex(DUSK_LIGHT.sun);
-      this.sunLight.intensity = DUSK_LIGHT.sunIntensity;
-      this.sunLight.castShadow = true;
-      this.hemi.color.setHex(DUSK_LIGHT.hemiSky);
-      this.hemi.groundColor.setHex(DUSK_LIGHT.hemiGround);
-      this.hemi.intensity = DUSK_LIGHT.hemiIntensity;
-      this.materials.ground.color.setHex(DUSK_LIGHT.ground);
-    } else {
-      this.sunLight.color.setHex(DAY_LIGHT.sun);
-      this.sunLight.intensity = DAY_LIGHT.sunIntensity;
-      this.sunLight.castShadow = true;
-      this.hemi.color.setHex(DAY_LIGHT.hemiSky);
-      this.hemi.groundColor.setHex(DAY_LIGHT.hemiGround);
-      this.hemi.intensity = DAY_LIGHT.hemiIntensity;
-      this.materials.ground.color.setHex(COLORS.ground);
-    }
+    this.sunLight.color.setHex(DAY_LIGHT.sun);
+    this.sunLight.intensity = DAY_LIGHT.sunIntensity;
+    this.sunLight.castShadow = true;
+    this.hemi.color.setHex(DAY_LIGHT.hemiSky);
+    this.hemi.groundColor.setHex(DAY_LIGHT.hemiGround);
+    this.hemi.intensity = DAY_LIGHT.hemiIntensity;
   }
 
   setCamera(kind: 'perspective' | 'axonometric'): void {
     if (this.disposed) return;
     if (kind === this.cameraKind) {
+      this.composer?.setCamera(this.activeCamera());
       this.invalidate();
       return;
     }
@@ -608,6 +618,7 @@ class ViewerImpl implements Viewer {
       this.controls.minZoom = 0;
       this.controls.maxZoom = Infinity;
     }
+    this.composer?.setCamera(this.activeCamera());
     this.controls.update();
     this.invalidate();
   }
@@ -852,14 +863,26 @@ class ViewerImpl implements Viewer {
   private refreshLabels(): void {
     this.labels.clear();
     if (this.view.mode === 'allowed') {
-      for (const c of this.envelopeLayer.cutawayLabels) {
-        this.labels.add({
-          text: c.text,
-          position: c.position,
-          variant: 'cutaway',
-          leader: true,
-          onClick: () => this.opts.onCutawayClick?.(c.ruleId),
-        });
+      if (this.envelopeLayer.cutawayLabels.length > 0) {
+        for (const c of this.envelopeLayer.cutawayLabels) {
+          this.labels.add({
+            text: c.text,
+            position: c.position,
+            variant: 'cutaway',
+            leader: true,
+            onClick: () => this.opts.onCutawayClick?.(c.ruleId),
+          });
+        }
+      } else if (this.spotlightRule) {
+        const hoverLabel = this.envelopeLayer.hoverLabelFor(this.result, this.spotlightRule, this.focus);
+        if (hoverLabel) {
+          this.labels.add({
+            text: hoverLabel.text,
+            position: hoverLabel.position,
+            variant: 'cutaway',
+            leader: true,
+          });
+        }
       }
     } else {
       for (const p of this.conceptLayer.pinLabels) {
@@ -872,7 +895,7 @@ class ViewerImpl implements Viewer {
         });
       }
     }
-    this.invalidate();
+    this.dirty = true;
   }
 
   private updateShadowBounds(): void {
@@ -909,7 +932,11 @@ class ViewerImpl implements Viewer {
     }
 
     // the rule spotlight fades on its own clock; it never casts shadows, so only a redraw
-    if (this.spotlight.step(performance.now())) this.dirty = true;
+    const spotAnimating = this.spotlight.step(performance.now());
+    if (spotAnimating) {
+      this.dirty = true;
+      this.useAO = false;
+    }
 
     const moved = this.controls.update();
     if (!this.dirty && !moved) return;
@@ -927,15 +954,21 @@ class ViewerImpl implements Viewer {
       this.renderer.shadowMap.needsUpdate = true;
       this.shadowDirty = false;
     }
-    // fog is measured from the camera: keep it ~380–720 m beyond the focus at any zoom or projection
+    // fog is measured from the camera: keep it ~420–780 m beyond the focus at any zoom or projection
     const fog = this.scene.fog as THREE.Fog | null;
     if (fog) {
       const d = camera.position.distanceTo(this.controls.target);
-      fog.near = d + 380;
-      fog.far = d + 720;
+      fog.near = d + 420;
+      fog.far = d + 780;
     }
     this.plotLayer.updateScale(camera, this.height);
-    this.renderer.render(this.scene, camera);
+
+    // Interactive frames bypass post-processing for 60 fps; resting frames render crisp GTAO.
+    const canAO = this.useAO && !moved && !this.drag && !spotAnimating && this.composer?.available;
+    if (!canAO || !this.composer?.render()) {
+      this.renderer.render(this.scene, camera);
+    }
+
     this.labels.layout(camera, this.width, this.height, this.safeInsets);
     this.markLabels.layout(camera, this.width, this.height, this.safeInsets);
     this.extraLabels.layout(camera, this.width, this.height, this.safeInsets);
@@ -950,7 +983,7 @@ class ViewerImpl implements Viewer {
   };
 
   // ---------------------------------------------------------------------
-  // Plot editing
+  // Plot editing & explicit Pick building
   // ---------------------------------------------------------------------
 
   private cssPoint(e: PointerEvent): Vec2 {
@@ -1041,8 +1074,12 @@ class ViewerImpl implements Viewer {
   private handlePointerMove(e: PointerEvent): void {
     if (this.disposed) return;
     if (!this.drag) {
-      if (this.pointerIds.size === 0 && this.plotLayer.isEditable) {
-        this.renderer.domElement.style.cursor = this.pickHandle(e) ? 'grab' : '';
+      if (this.pointerIds.size === 0) {
+        if (this.view.tool === 'pick') {
+          this.hoverBuildingAt(e);
+        } else if (this.plotLayer.isEditable) {
+          this.renderer.domElement.style.cursor = this.pickHandle(e) ? 'grab' : '';
+        }
       }
       return;
     }
@@ -1102,7 +1139,7 @@ class ViewerImpl implements Viewer {
       return;
     }
 
-    // A click (not a drag) picks a cutaway or a failure pin.
+    // A click (not a drag) picks a cutaway/pin, or in explicit Pick mode selects a neighbor building.
     if (down && down.id === e.pointerId && !cancelled && performance.now() - down.time < 650) {
       const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
       if (dist <= 5) this.pickAt(e);
@@ -1113,6 +1150,10 @@ class ViewerImpl implements Viewer {
     const camera = this.activeCamera();
     camera.updateMatrixWorld();
     this.raycaster.setFromCamera(this.ndc(e), camera);
+    if (this.view.tool === 'pick') {
+      this.pickBuildingAt(e);
+      return;
+    }
     const targets =
       this.view.mode === 'concepts' ? this.conceptLayer.pinMeshes : this.envelopeLayer.cutawayMeshes();
     const hits = targets.length ? this.raycaster.intersectObjects(targets, false) : [];
@@ -1120,17 +1161,13 @@ class ViewerImpl implements Viewer {
     if (ruleId) {
       if (this.view.mode === 'concepts') this.opts.onPinClick?.(ruleId);
       else this.opts.onCutawayClick?.(ruleId);
-      return;
     }
-    this.pickBuildingAt(e);
   }
 
-  /**
-   * A clean click on an existing context building opens its card; the study massing and
-   * envelope occlude what is behind them, and a click on open ground dismisses the card.
-   */
-  private pickBuildingAt(e: PointerEvent): void {
-    if (!this.opts.onBuildingPick) return;
+  private raycastContextBuilding(e: PointerEvent): ContextBuilding | null {
+    const camera = this.activeCamera();
+    camera.updateMatrixWorld();
+    this.raycaster.setFromCamera(this.ndc(e), camera);
     const occluders: THREE.Object3D[] = [];
     if (this.context) occluders.push(this.context.group);
     if (this.conceptLayer.group.visible) occluders.push(this.conceptLayer.group);
@@ -1139,13 +1176,62 @@ class ViewerImpl implements Viewer {
       .intersectObjects(occluders, true)
       .filter((h) => (h.object as THREE.Mesh).isMesh && h.object.visible);
     const first = hits[0];
-    if (!first || first.object.name !== 'context-buildings') {
-      this.opts.onBuildingPick(null);
-      return;
-    }
+    if (!first || first.object.name !== 'context-buildings') return null;
     const p = first.point;
     const world: Vec2 = [p.x + this.focus.x, -p.z + this.focus.y];
-    const building = pickBuilding(this.buildings, world, p.y, this.ghostIds);
+    return pickBuilding(this.buildings, world, p.y, this.ghostIds);
+  }
+
+  private hoverBuildingAt(e: PointerEvent): void {
+    const building = this.raycastContextBuilding(e);
+    this.renderer.domElement.style.cursor = building ? 'pointer' : 'crosshair';
+    const id = building?.id ?? null;
+    if (id === this.hoveredBuildingId) return;
+    this.clearPickHover();
+    if (!building || building.footprint.length < 3) return;
+    this.hoveredBuildingId = building.id;
+    const poly = [{ outer: building.footprint, holes: [] }];
+    const h = Math.max(3, building.height);
+    const geom = extrudePolygons(poly, this.focus, 0.05, h + 0.08);
+    if (geom) {
+      const mesh = new THREE.Mesh(geom, this.materials.pickHover);
+      mesh.renderOrder = 8;
+      this.pickHoverGroup.add(mesh);
+    }
+    const segs = [
+      ...multiPolygonContourSegments(poly, this.focus, 0.08),
+      ...multiPolygonContourSegments(poly, this.focus, h + 0.08),
+    ];
+    for (const [x, y] of building.footprint) {
+      segs.push([
+        new THREE.Vector3(x - this.focus.x, 0.08, -(y - this.focus.y)),
+        new THREE.Vector3(x - this.focus.x, h + 0.08, -(y - this.focus.y)),
+      ]);
+    }
+    const lineGeo = lineSegmentsGeometry(segs);
+    if (lineGeo) {
+      const lines = new THREE.LineSegments(lineGeo, this.materials.pickHoverEdge);
+      lines.renderOrder = 9;
+      this.pickHoverGroup.add(lines);
+    }
+    this.dirty = true;
+  }
+
+  private clearPickHover(): void {
+    if (this.hoveredBuildingId === null && this.pickHoverGroup.children.length === 0) return;
+    this.hoveredBuildingId = null;
+    this.pickHoverGroup.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (m.geometry) m.geometry.dispose();
+    });
+    this.pickHoverGroup.clear();
+    this.dirty = true;
+  }
+
+  /** Explicit Pick mode: clicking a neighbor building opens its confirmation card. */
+  private pickBuildingAt(e: PointerEvent): void {
+    if (!this.opts.onBuildingPick) return;
+    const building = this.raycastContextBuilding(e);
     this.opts.onBuildingPick(building ? { building, screen: this.cssPoint(e) } : null);
   }
 
@@ -1156,7 +1242,7 @@ class ViewerImpl implements Viewer {
     this.measureLabels.clear();
     this.pendingPlot = null;
     this.controls.enabled = true;
-    this.renderer.domElement.style.cursor = '';
+    this.renderer.domElement.style.cursor = this.view.tool === 'pick' ? 'crosshair' : '';
     if (revert) this.plotLayer.setRing(drag.startRing, this.roadEdgeIndices, this.focus);
     this.invalidate();
   }
@@ -1170,6 +1256,7 @@ class ViewerImpl implements Viewer {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
     if (this.flashTimer !== null) window.clearTimeout(this.flashTimer);
+    if (this.aoTimer !== null) window.clearTimeout(this.aoTimer);
     if (this.resizeObserver) this.resizeObserver.disconnect();
     else window.removeEventListener('resize', this.resizeBound);
     const canvas = this.renderer.domElement;
@@ -1179,6 +1266,8 @@ class ViewerImpl implements Viewer {
     canvas.removeEventListener('pointercancel', this.onPointerCancel, { capture: true });
     this.controls.removeEventListener('change', this.onControlsChange);
     this.controls.dispose();
+    this.composer?.dispose();
+    this.clearPickHover();
     this.labels.dispose();
     this.extraLabels.dispose();
     this.measureLabels.dispose();

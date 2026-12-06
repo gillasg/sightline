@@ -7,9 +7,9 @@ import { PanelContent } from '../modes/PanelContent';
 
 const ORDER: SheetSnap[] = ['peek', 'half', 'full'];
 const HEIGHT: Record<SheetSnap, string> = {
-  peek: '112px',
+  peek: '108px',
   half: '56vh',
-  full: 'calc(100% - 118px)',
+  full: 'calc(100% - 108px)',
 };
 
 export function BottomSheet() {
@@ -55,23 +55,21 @@ export function BottomSheet() {
   };
 
   const okConcepts = result?.concepts?.filter((c) => c.status === 'ok').length ?? 0;
-  const allConcepts = result?.concepts?.length ?? 0;
   const env = result ? result.envelopes[result.winner] : null;
-  void allConcepts;
   const summary =
     mode === 'allowed'
       ? env
-        ? `${formatArea(env.maxGfaPractical, unit)} allowed · ${result!.winner === 'highrise' ? 'high-rise' : 'low-rise'}`
+        ? `${formatArea(env.maxGfaPractical, unit)} allowed · ${result!.winner === 'highrise' ? 'High-rise' : 'Low-rise'}`
         : '—'
-      : `${okConcepts} ${okConcepts === 1 ? 'building fits' : 'buildings fit'} · tap one`;
+      : `${okConcepts} ${okConcepts === 1 ? 'strategy fits' : 'strategies fit'}`;
 
   return (
     <section
       data-chrome="bottom"
-      aria-label="Study panel"
+      aria-label="Study inspector"
       style={{ height: HEIGHT[sheet], transform: `translateY(${dragY}px)` }}
       className={cn(
-        'fixed inset-x-0 bottom-0 z-30 flex flex-col border-t border-hairline bg-panel lg:hidden',
+        'fixed inset-x-0 bottom-0 z-30 flex flex-col rounded-t-[14px] border-t border-hairline bg-panel shadow-[0_-8px_24px_rgba(28,25,23,0.10)] lg:hidden',
         !dragging && 'sl-sheet',
       )}
     >
@@ -91,23 +89,23 @@ export function BottomSheet() {
           if (event.key === 'ArrowUp') move(1);
           if (event.key === 'ArrowDown') move(-1);
         }}
-        className="sl-focus flex h-11 shrink-0 touch-none items-center justify-center"
+        className="sl-focus flex h-9 shrink-0 touch-none items-center justify-center"
       >
-        <span aria-hidden="true" className="h-1 w-10 rounded-full bg-ink/25" />
+        <span aria-hidden="true" className="h-1 w-10 rounded-full bg-ink/20" />
       </div>
 
-      <div className="flex shrink-0 items-center gap-2 border-b border-hairline px-4 pb-2">
+      <div className="flex shrink-0 items-center gap-2 border-b border-hairline/80 px-4 pb-2.5">
         <div className="min-w-0">
-          <div className="smallcaps text-[9px] leading-none text-ink-2">
-            {mode === 'allowed' ? "What's allowed" : 'Concepts'}
+          <div className="text-[10px] font-medium text-ink-2">
+            {mode === 'allowed' ? 'Allowed Envelope' : 'Concept Designs'}
           </div>
-          <div className="num mt-1 truncate text-[10px] text-ink">{summary}</div>
+          <div className="num mt-0.5 truncate text-[12px] font-medium text-ink">{summary}</div>
         </div>
         <button
           type="button"
           onClick={() => move(sheet === 'full' ? -1 : 1)}
           aria-label={sheet === 'full' ? 'Lower panel' : 'Raise panel'}
-          className="sl-focus ml-auto flex h-11 w-11 items-center justify-center rounded-[2px] border border-hairline text-[13px] leading-none text-ink-2"
+          className="sl-focus ml-auto flex h-9 w-9 items-center justify-center rounded-[6px] border border-hairline text-[13px] leading-none text-ink-2"
         >
           {sheet === 'full' ? '⌄' : '⌃'}
         </button>

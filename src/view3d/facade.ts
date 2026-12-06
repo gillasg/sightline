@@ -1,26 +1,17 @@
 /**
- * Procedural maquette articulation, no textures or assets: a few lines of shader patched
- * into the existing Standard materials (onBeforeCompile).
+ * Procedural architectural studio maquette articulation (zero external textures):
  *
- * - glass: pale slab bands at every floor over warm recessed glazed bays with faint
- *   mullions; at Dusk a scatter of bays glows warm amber.
- * - louvre: parking podium screens as fine horizontal slats over a darker recessed
- *   ground-floor band.
- * - lobby: deeper recessed glazing that also glows at Dusk.
- * - ground AO (context city): each building darkens towards its base and lifts slightly
- *   towards its roof, for contact grounding across the whole model.
+ * - glass: crisp slab bands over clean recessed architectural glazing bays with fine mullions.
+ * - louvre: parking podium screens as subtle horizontal slats over a clean ground-floor band.
+ * - lobby: deeper recessed ground glazing.
+ * - ground AO (context city): bright alabaster roofs (#f4f2ee) and warm-ivory walls (#e7e3dc)
+ *   with a subtle ground-to-roof AO gradient so every neighbour reads cleanly.
  *
- * Floors come from a per-vertex `aFloor` = (z0, floor-to-floor) set by the concept layer;
- * the context AO reads `aTop` = building height. Missing attributes read as zero and are
- * clamped, so a mesh without them simply renders plain.
- * Patterns fade out by screen-space derivative, so distant towers never moiré.
+ * Patterns fade smoothly by screen-space derivative so distant towers never moiré.
  */
 import * as THREE from 'three';
 
 export type FacadeKind = 'glass' | 'louvre' | 'lobby';
-
-/** 0 = Day, 1 = Dusk; shared by every patched material. */
-export const duskUniform = { value: 0 };
 
 const VERT_HEAD = /* glsl */ `
 attribute vec2 aFloor;
@@ -35,11 +26,9 @@ vWNormal = normalize(mat3(modelMatrix) * objectNormal);
 `;
 
 const FRAG_HEAD = /* glsl */ `
-uniform float uDusk;
 varying vec2 vFloor;
 varying vec3 vWPos;
 varying vec3 vWNormal;
-float slHash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
 // 1 on a band of half-width w around integer multiples of the period, antialiased
 float slLine(float x, float period, float w) {
   float d = abs(fract(x / period + 0.5) - 0.5) * period;
@@ -58,73 +47,68 @@ function fragBody(kind: FacadeKind): string {
   float slH = max(vFloor.y, 2.6);
   float slZ = vWPos.y - vFloor.x;
   float slAlong = abs(vWNormal.x) > abs(vWNormal.z) ? vWPos.z : vWPos.x;
-  float slFloor = floor(slZ / slH + 0.001);
-  float slGlow = 0.0;
   `;
   if (kind === 'louvre') {
     return common + /* glsl */ `
-  float slat = slLine(vWPos.y, 0.32, 0.05) * slFade(vWPos.y, 0.32);
+  float slat = slLine(vWPos.y, 0.34, 0.045) * slFade(vWPos.y, 0.34);
   float base = (vFloor.x < 0.5 && vWPos.y < 3.1) ? 1.0 : 0.0;
   vec3 slCol = diffuseColor.rgb;
-  slCol *= mix(1.0, 0.86, slat);
-  slCol = mix(slCol, diffuseColor.rgb * vec3(0.62, 0.61, 0.60), base);
+  slCol *= mix(1.0, 0.9, slat);
+  slCol = mix(slCol, diffuseColor.rgb * vec3(0.72, 0.72, 0.71), base);
   diffuseColor.rgb = mix(diffuseColor.rgb, slCol, slVert);
-  slGlow = base * slVert * 0.6;
   `;
   }
-  const tint = kind === 'lobby' ? 'vec3(0.6, 0.58, 0.55)' : 'vec3(0.76, 0.745, 0.72)';
+  const tint = kind === 'lobby' ? 'vec3(0.66, 0.67, 0.68)' : 'vec3(0.78, 0.80, 0.81)';
   return common + /* glsl */ `
   float fade = slFade(slZ, slH);
-  float slab = slLine(slZ, slH, 0.21);
-  float mull = slLine(slAlong, 1.6, 0.035) * slFade(slAlong, 1.6);
+  float slab = slLine(slZ, slH, 0.22);
+  float mull = slLine(slAlong, 1.65, 0.032) * slFade(slAlong, 1.65);
   float glass = (1.0 - slab) * fade;
   vec3 slCol = diffuseColor.rgb;
-  slCol = mix(slCol, diffuseColor.rgb * ${tint}, glass);
-  slCol = mix(slCol, diffuseColor.rgb * 1.07, slab * fade);
-  slCol = mix(slCol, diffuseColor.rgb * 0.97, mull * glass * 0.6);
+  slCol = mix(slCol, diffuseColor.rgb * ${tint}, glass * 0.88);
+  slCol = mix(slCol, diffuseColor.rgb * 1.05, slab * fade);
+  slCol = mix(slCol, diffuseColor.rgb * 0.96, mull * glass * 0.55);
   diffuseColor.rgb = mix(diffuseColor.rgb, slCol, slVert);
-  // warm bands along every glazed floor, gently uneven from bay to bay (never on/off blocks)
-  float lit = ${kind === 'lobby' ? '1.0' : '0.45 + 0.55 * slHash(vec2(slFloor, floor(slAlong / 3.2)))'};
-  slGlow = glass * (1.0 - mull) * slVert * lit;
   `;
 }
-
-const EMISSIVE = /* glsl */ `
-#include <emissivemap_fragment>
-totalEmissiveRadiance += vec3(1.0, 0.68, 0.36) * 0.24 * uDusk * slGlow;
-`;
 
 export function patchFacade(mat: THREE.MeshStandardMaterial, kind: FacadeKind): void {
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uDusk = duskUniform;
     shader.vertexShader = VERT_HEAD + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);
     shader.fragmentShader =
       FRAG_HEAD +
-      shader.fragmentShader
-        .replace('#include <color_fragment>', `#include <color_fragment>\n${fragBody(kind)}`)
-        .replace('#include <emissivemap_fragment>', EMISSIVE);
+      shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n${fragBody(kind)}`);
   };
-  mat.customProgramCacheKey = () => `sl-facade-${kind}`;
+  mat.customProgramCacheKey = () => `sl-facade-studio-${kind}`;
   mat.needsUpdate = true;
 }
 
-/** Contact AO for the context city: darker at the base, a touch warmer at the roof. */
+/**
+ * Bright alabaster-ivory studio context buildings:
+ * roofs read #f4f2ee, walls read #e7e3dc with a subtle ground-to-roof AO gradient.
+ */
 export function patchGroundAO(mat: THREE.MeshStandardMaterial): void {
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader =
-      'attribute float aTop;\nvarying float vY;\nvarying float vTop;\n' +
-      shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\nvY = (modelMatrix * vec4(transformed, 1.0)).y;\nvTop = aTop;');
+      'attribute float aTop;\nvarying float vY;\nvarying float vTop;\nvarying vec3 vCtxNrm;\n' +
+      shader.vertexShader.replace(
+        '#include <begin_vertex>',
+        '#include <begin_vertex>\nvY = (modelMatrix * vec4(transformed, 1.0)).y;\nvTop = aTop;\nvCtxNrm = normalize(mat3(modelMatrix) * objectNormal);',
+      );
     shader.fragmentShader =
-      'varying float vY;\nvarying float vTop;\n' +
+      'varying float vY;\nvarying float vTop;\nvarying vec3 vCtxNrm;\n' +
       shader.fragmentShader.replace(
         '#include <color_fragment>',
         `#include <color_fragment>
+  float slIsRoof = smoothstep(0.55, 0.85, vCtxNrm.y);
   float slT = clamp(vY / max(vTop, 1.0), 0.0, 1.0);
-  float slAO = mix(0.72, 1.0, smoothstep(0.0, 7.0, vY)) * mix(0.97, 1.04, slT);
-  diffuseColor.rgb *= slAO * mix(vec3(1.0), vec3(1.02, 1.0, 0.97), slT);`,
+  float slAO = mix(0.84, 1.0, smoothstep(0.0, 8.0, vY)) * mix(0.985, 1.02, slT);
+  vec3 wallCol = diffuseColor.rgb * slAO;
+  vec3 roofCol = vec3(0.957, 0.949, 0.933);
+  diffuseColor.rgb = mix(wallCol, roofCol, slIsRoof);`,
       );
   };
-  mat.customProgramCacheKey = () => 'sl-ground-ao';
+  mat.customProgramCacheKey = () => 'sl-ground-ao-studio-v2';
   mat.needsUpdate = true;
 }
 

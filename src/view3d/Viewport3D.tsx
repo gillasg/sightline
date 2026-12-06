@@ -24,16 +24,17 @@ export interface Viewport3DProps {
   selectedConcept: ConceptKind | null;
   focusRule: RuleId | null;
   editable?: boolean;
+  /** Explicit interaction mode: 'orbit' (default, safe) or 'pick' (click neighbor buildings). */
+  tool?: 'orbit' | 'pick';
   sun: Date;
-  lighting?: 'day' | 'dusk';
   camera?: 'perspective' | 'axonometric';
   areaUnit?: 'm2' | 'sqwah' | 'sqft';
   section?: SectionCut3D | null;
   /** Canal / water polygons from the context tiles. */
   water?: Polygon[];
-  /** Nearby rail stations, already labelled ("BTS Phrom Phong · 310 m"). */
+  /** Nearby rail stations (unused in quiet studio mode, kept for API stability). */
   stations?: StationPin[];
-  /** Plot centre for the 500 m transit ring. */
+  /** Plot centre (unused in quiet studio mode, kept for API stability). */
   transitCentre?: Vec2 | null;
   /** Camera preset request; applied whenever seq changes. */
   viewRequest?: { kind: 'iso' | 'street' | 'top'; seq: number } | null;
@@ -45,7 +46,7 @@ export interface Viewport3DProps {
   tuned?: TunedView | null;
   /** Rule row being hovered / focused: lit up in 3D. */
   hoverRule?: RuleId | null;
-  /** Clean click on a context building (null: empty ground). */
+  /** Clean click on a context building in explicit Pick mode (null: empty ground). */
   onBuildingPick?: ViewerOptions['onBuildingPick'];
   className?: string;
   style?: CSSProperties;
@@ -57,7 +58,6 @@ const NO_CHECKS: CheckResult[] = [];
 const NO_EDGES: number[] = [];
 const NO_WATER: Polygon[] = [];
 const NO_STATIONS: StationPin[] = [];
-
 
 export function Viewport3D(props: Viewport3DProps): JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -124,6 +124,7 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
   const checks = props.checks ?? NO_CHECKS;
   const roadEdges = props.roadEdgeIndices ?? NO_EDGES;
   const editable = props.editable ?? true;
+  const tool = props.tool ?? 'orbit';
   const camera = props.camera ?? 'perspective';
   const sunTime = props.sun instanceof Date ? props.sun.getTime() : new Date(props.sun).getTime();
 
@@ -145,17 +146,14 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
       regime: props.regime,
       selectedConcept: props.selectedConcept,
       focusRule: props.focusRule,
-      editable,
+      editable: editable && tool === 'orbit',
+      tool,
     });
-  }, [props.mode, props.regime, props.selectedConcept, props.focusRule, editable]);
+  }, [props.mode, props.regime, props.selectedConcept, props.focusRule, editable, tool]);
 
   useEffect(() => {
     viewerRef.current?.setSun(new Date(sunTime));
   }, [sunTime]);
-
-  useEffect(() => {
-    viewerRef.current?.setLighting(props.lighting ?? 'day');
-  }, [props.lighting]);
 
   useEffect(() => {
     viewerRef.current?.setCamera(camera);

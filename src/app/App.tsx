@@ -43,6 +43,32 @@ function sunDate(date: string, minutes: number): Date {
   return new Date(Date.UTC(y, m - 1, d, 0, 0) + (minutes - 7 * 60) * 60_000);
 }
 
+/** Parse `?plot=x,y;x,y;...` or JSON `[[x,y],...]` into a Ring (≥ 3 vertices). */
+function parsePlotParam(raw: string | null): Ring | null {
+  if (!raw) return null;
+  try {
+    if (raw.trim().startsWith('[')) {
+      const parsed = JSON.parse(raw) as unknown;
+      if (
+        Array.isArray(parsed) &&
+        parsed.length >= 3 &&
+        parsed.every((p) => Array.isArray(p) && p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+      ) {
+        return parsed.map((p) => [Number(p[0]), Number(p[1])] as Vec2);
+      }
+      return null;
+    }
+    const pts = raw
+      .split(';')
+      .map((s) => s.split(',').map(Number))
+      .filter((p) => p.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]))
+      .map((p) => [p[0], p[1]] as Vec2);
+    return pts.length >= 3 ? pts : null;
+  } catch {
+    return null;
+  }
+}
+
 export function App() {
   const plot = useApp((s) => s.plot);
   const site = useApp((s) => s.site);
@@ -50,6 +76,8 @@ export function App() {
   const result = useApp((s) => s.result);
   const checks = useApp((s) => s.checks);
   const mode = useApp((s) => s.mode);
+  const tool = useApp((s) => s.tool);
+  const sectionOpen = useApp((s) => s.sectionOpen);
   const regimeView = useApp((s) => s.regimeView);
   const selectedConcept = useApp((s) => s.selectedConcept);
   const focusRule = useApp((s) => s.focusRule);
@@ -102,31 +130,42 @@ export function App() {
 
   useEffect(() => {
     let live = true;
-    // the site pack (zones, roads, special areas) is only needed for edits: load it after first paint
+    // load site pack (zones, roads, special areas, stations) promptly for 2D map picking & edits
     const t = window.setTimeout(() => {
       loadSiteData(dataBase).then((d) => live && useApp.getState().setSiteData(d)).catch(() => {});
-    }, 600);
-    // shareable state: ?preset=soi26&type=hotel&mode=concepts&camera=axonometric
+    }, 120);
+    // shareable deep link: ?preset=soi26&type=hotel&mode=concepts&camera=axonometric (or ?site=... / ?plot=...)
     const q = new URLSearchParams(window.location.search);
     const st = useApp.getState();
-    const preset = q.get('preset');
+    const presetParam = q.get('preset') ?? q.get('site');
+    const plotParam = parsePlotParam(q.get('plot'));
     const type = q.get('type');
-    const mode = q.get('mode');
+    const modeParam = q.get('mode');
     const cam = q.get('camera');
+    const focus = q.get('focus');
+    const want = q.get('concept') as ConceptKind | null;
+    const hasDeepLink = Boolean(presetParam || plotParam || modeParam || want || focus || q.get('view') === 'compare');
+
     if (type === 'condo' || type === 'hotel' || type === 'office' || type === 'retail') st.setBuildingType(type);
-    if (preset === 'soi22' || preset === 'narrow-soi' || preset === 'corner-l' || preset === 'soi26') st.setPreset(preset);
-    if (mode === 'allowed' || mode === 'concepts') st.setMode(mode);
+    if (presetParam === 'soi22' || presetParam === 'narrow-soi' || presetParam === 'corner-l' || presetParam === 'soi26') {
+      st.setPreset(presetParam);
+    } else if (plotParam) {
+      st.setPlot(plotParam, { commit: true });
+    }
+    if (modeParam === 'allowed' || modeParam === 'concepts' || modeParam === 'laws') {
+      st.setMode(modeParam);
+    }
+    if (hasDeepLink && modeParam !== 'laws') {
+      st.setView('3d');
+    }
     if (cam === 'perspective' || cam === 'axonometric') st.setCamera(cam);
     const mins = parseHour(q.get('hour') ?? q.get('time'));
-    if (mins !== null) st.setSun({ minutes: Math.min(19 * 60, Math.max(6 * 60, mins)) });
-    const focus = q.get('focus');
+    if (mins !== null) st.setSun({ minutes: Math.min(17 * 60, Math.max(8 * 60, mins)) });
     if (focus) st.setFocusRule(focus as RuleId);
     const cut = Number(q.get('cut'));
     if (q.get('cut') !== null && Number.isFinite(cut)) st.setSectionCut(cut > 1 ? cut / 100 : cut);
-    if (q.get('view') === 'compare') st.setConceptView('compare');
-    if (q.get('light') === 'dusk') st.setSun({ lighting: 'dusk' });
+    if (q.get('view') === 'compare') st.setCompareOpen(true);
     // a concept named in the link is applied once a result offers it fitted
-    const want = q.get('concept') as ConceptKind | null;
     const pick = () => {
       const r = useApp.getState().result;
       if (!want || !r?.concepts?.some((c) => c.id === want && c.status === 'ok')) return false;
@@ -135,10 +174,11 @@ export function App() {
     };
     const unsubPick = want && !pick() ? useApp.subscribe(() => pick() && unsubPick?.()) : null;
     // first real solve (the store starts from the preset fixture frame)
-    if (!preset && !type) st.solve();
-    // keep the address bar a live deep link to the current study
+    if (!presetParam && !plotParam && !type) st.solve();
+    // keep the address bar a live deep link once the user has entered 3D or Laws & Plan
     let urlTimer = 0;
     const unsubUrl = useApp.subscribe((a) => {
+      if (!a.hasEntered3D && a.mode !== 'laws') return;
       window.clearTimeout(urlTimer);
       urlTimer = window.setTimeout(() => {
         const p = new URLSearchParams();
@@ -146,11 +186,10 @@ export function App() {
         p.set('type', a.buildingType);
         p.set('mode', a.mode);
         if (a.mode === 'concepts' && a.selectedConcept) p.set('concept', a.selectedConcept);
-        if (a.mode === 'concepts' && a.conceptView === 'compare') p.set('view', 'compare');
+        if (a.mode === 'concepts' && a.compareOpen) p.set('view', 'compare');
         if (Math.abs(a.sectionCut - 0.5) > 0.004) p.set('cut', String(Math.round(a.sectionCut * 100)));
         p.set('hour', `${Math.floor(a.sun.minutes / 60)}:${String(a.sun.minutes % 60).padStart(2, '0')}`);
         if (a.camera !== 'perspective') p.set('camera', a.camera);
-        if (a.sun.lighting === 'dusk') p.set('light', 'dusk');
         if (a.focusRule) p.set('focus', a.focusRule);
         const next = `${window.location.pathname}?${p.toString()}`;
         if (next !== `${window.location.pathname}${window.location.search}`) window.history.replaceState(null, '', next);
@@ -169,7 +208,7 @@ export function App() {
     const near = (r: (typeof roads)[number]) => r.centreline.some((p) => Math.abs(p[0] - tileCentre[0]) < 520 && Math.abs(p[1] - tileCentre[1]) < 520);
     return roads.filter(near).map((r) => ({ centreline: r.centreline as Vec2[], width: r.rowWidth, name: roadLabel(r) }));
   }, [roads, tileCentre]);
-  // nearest rail stations within 1 km of the plot centre (BTS/MRT distance tests read off these)
+  // nearest rail stations within 1 km of the plot centre
   const cx = Math.round(c0[0]);
   const cy = Math.round(c0[1]);
   const transitCentre = useMemo<Vec2>(() => [cx, cy], [cx, cy]);
@@ -220,6 +259,8 @@ export function App() {
     [setBuildingPick],
   );
 
+  const viewportMode = mode === 'concepts' ? 'concepts' : 'allowed';
+
   return (
     <AppShell
       viewport={
@@ -230,17 +271,17 @@ export function App() {
           roadEdgeIndices={roadEdgeIndices}
           result={result}
           checks={checks}
-          mode={mode}
+          mode={viewportMode}
           regime={shownRegime({ regimeView, result })}
           selectedConcept={selectedConcept}
           focusRule={focusRule}
-          editable={mode === 'allowed'}
+          editable={viewportMode === 'allowed'}
+          tool={tool}
           sun={sunAt}
-          lighting={sun.lighting}
           camera={camera}
           viewRequest={viewRequest}
           areaUnit={areaUnit}
-          section={section3d}
+          section={sectionOpen ? section3d : null}
           water={water}
           stations={stations}
           transitCentre={stations.length ? transitCentre : null}
@@ -248,8 +289,8 @@ export function App() {
           onRefuse={onRefuse}
           onPinClick={onRule}
           onCutawayClick={onRule}
-          tuned={mode === 'concepts' ? tuned : null}
-          hoverRule={mode === 'allowed' ? hoverRule : null}
+          tuned={viewportMode === 'concepts' ? tuned : null}
+          hoverRule={viewportMode === 'allowed' ? hoverRule : null}
           onBuildingPick={onBuildingPick}
           className="h-full w-full"
         />

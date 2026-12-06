@@ -7,27 +7,28 @@ import * as THREE from 'three';
 import { patchFacade, patchGroundAO } from './facade';
 
 export const COLORS = {
-  paper: 0xf4efe6,
-  panel: 0xfbf8f2,
-  ink: 0x1f1d1a,
-  ink2: 0x5e5a53,
-  hairline: 0xd9d2c5,
+  paper: 0xece9e2, // bright warm-neutral architectural studio paper
+  panel: 0xfaf9f6,
+  ink: 0x1c1917, // crisp graphite ink
+  ink2: 0x66615b,
+  hairline: 0xded9cf,
   fail: 0xb23a2b, // brick: statutory constraint geometry and loss only
-  failTint: 0xe9cfc8,
-  pass: 0x5e7a55,
-  passTint: 0xd5dfcc,
-  flag: 0xb08a3e,
-  card: 0xe2dccf, // context: neutral card, a step greyer than the basswood concept
-  ground: 0xf2ede4, // light architectural paper: the model pops off it
-  road: 0xcdc3b1, // ROW strip: distinct from paper ground
-  roadAbut: 0xbfb39d, // the plot's own road ROW
-  envelope: 0xb7c6a9, // sage tint: the allowed volume (idle)
-  vellum: 0xe6dfd2, // warm stone: what remains while a carve is shown (no red over green)
-  chalk: 0xeeebe5, // pale concrete: the open roof deck
-  concept: 0xfdfbf6,
-  parking: 0xb2b6b5, // cool flat stone grey: parking floors read as drag
-  lobby: 0xddd5c6, // warm stone: ground-floor lobby
-  basswood: 0xf1e9db, // warm cream: saleable floors
+  failTint: 0xf4e4e0,
+  pass: 0x5c7854,
+  passTint: 0xdce6d6,
+  flag: 0x9e7832,
+  card: 0xe7e3dc, // context walls: crisp alabaster-ivory (roofs #f4f2ee in shader)
+  ground: 0xece9e2, // bright architectural paper ground
+  road: 0xd8d5ce, // clean pale warm-slate roads
+  roadAbut: 0xcfcbc2, // abutting frontage road ROW
+  envelope: 0x9cb391, // airy studio sage: allowed volume (idle)
+  vellum: 0xe5e0d6, // neutral alabaster while a carve is focused
+  chalk: 0xf2f0eb, // pale concrete roof deck
+  concept: 0xdfd4c3,
+  parking: 0xc8c4bc, // cool pale stone-grey: podium / parking floors
+  lobby: 0xd6cfc4, // pale warm stone: ground-floor lobby
+  basswood: 0xdfd4c3, // warm architectural stone/basswood: upper floors
+  turf: 0xc5d1bb, // calm studio sage turf plane (no chunky polygon trees)
 } as const;
 
 function hatchMaterial(base: number, line: number, spacing: number, opacity: number): THREE.ShaderMaterial {
@@ -141,48 +142,54 @@ export class ViewMaterials {
   readonly spotRedEdge: THREE.LineBasicMaterial;
   readonly spotRedFaint: THREE.MeshBasicMaterial;
   readonly spotSage: THREE.MeshBasicMaterial;
-  /** Studio-model trees: faceted sage foam crowns on thin basswood trunks. */
-  readonly treeCrown: THREE.MeshStandardMaterial;
-  readonly treeTrunk: THREE.MeshStandardMaterial;
   /** Roof refuge deck marking (frame + H), painted ink. */
   readonly roofMark: THREE.MeshBasicMaterial;
   readonly spotInk: THREE.MeshBasicMaterial;
+  /** Hover highlight for neighboring building in explicit Pick mode. */
+  readonly pickHover: THREE.MeshBasicMaterial;
+  readonly pickHoverEdge: THREE.LineBasicMaterial;
 
   constructor() {
-    this.violation = new THREE.MeshBasicMaterial({ color: 0xc44536, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    this.violationEdge = new THREE.LineBasicMaterial({ color: 0xc44536, transparent: true, opacity: 0.95 });
-    this.capWire = new THREE.LineDashedMaterial({ color: COLORS.ink2, dashSize: 1.2, gapSize: 1.1, transparent: true, opacity: 0.32, depthWrite: false });
-    this.capWireStrong = new THREE.LineDashedMaterial({ color: COLORS.ink, dashSize: 1.4, gapSize: 0.9, transparent: true, opacity: 0.85, depthWrite: false });
+    this.violation = new THREE.MeshBasicMaterial({ color: 0xc44536, transparent: true, opacity: 0.48, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.violationEdge = new THREE.LineBasicMaterial({ color: 0xc44536, transparent: true, opacity: 0.92 });
+    this.capWire = new THREE.LineDashedMaterial({ color: COLORS.ink2, dashSize: 1.2, gapSize: 1.1, transparent: true, opacity: 0.28, depthWrite: false });
+    this.capWireStrong = new THREE.LineDashedMaterial({ color: COLORS.ink, dashSize: 1.4, gapSize: 0.9, transparent: true, opacity: 0.8, depthWrite: false });
     this.spotRed = new THREE.MeshBasicMaterial({ color: COLORS.fail, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
     this.spotRedEdge = new THREE.LineBasicMaterial({ color: COLORS.fail, transparent: true, opacity: 0, depthWrite: false });
     this.spotRedFaint = new THREE.MeshBasicMaterial({ color: COLORS.fail, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
     this.spotSage = new THREE.MeshBasicMaterial({ color: COLORS.pass, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
     this.spotInk = new THREE.MeshBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
-    this.treeCrown = new THREE.MeshStandardMaterial({ color: 0xa7b496, roughness: 1, metalness: 0, flatShading: true });
-    this.treeTrunk = new THREE.MeshStandardMaterial({ color: 0x9a8c74, roughness: 1, metalness: 0 });
     this.roofMark = new THREE.MeshBasicMaterial({ color: COLORS.ink2, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.pickHover = new THREE.MeshBasicMaterial({
+      color: 0x9e7832,
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.pickHoverEdge = new THREE.LineBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.75 });
+
     this.envelope = new THREE.MeshStandardMaterial({
       color: COLORS.envelope,
-      roughness: 1,
+      roughness: 0.95,
       metalness: 0,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.24,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
     this.envelopeEdge = new THREE.LineBasicMaterial({
       color: COLORS.pass,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.45,
       depthWrite: false,
     });
-    // while a carve is focused the remaining volume goes neutral vellum, not sage:
-    // brick hatch over green reads as brown mud
     this.envelopeDim = this.envelope.clone();
     this.envelopeDim.color = new THREE.Color(COLORS.vellum);
-    this.envelopeDim.opacity = 0.34;
-    this.envelopeEdgeDim = new THREE.LineBasicMaterial({ color: COLORS.ink2, transparent: true, opacity: 0.32, depthWrite: false });
-    // airy drafting overlay: light fill, thin lines, nearest surface only (see cutawayDepth)
+    this.envelopeDim.opacity = 0.32;
+    this.envelopeEdgeDim = new THREE.LineBasicMaterial({ color: COLORS.ink2, transparent: true, opacity: 0.28, depthWrite: false });
     this.cutawayStrong = hatchMaterial(0.07, 0.5, 1.3, 1);
     this.cutawayStrong.depthFunc = THREE.LessEqualDepth;
     this.cutawayDepth = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: true, side: THREE.DoubleSide });
@@ -198,44 +205,42 @@ export class ViewMaterials {
       transparent: true,
       opacity: 0.3,
     });
-    this.card = new THREE.MeshStandardMaterial({ color: COLORS.card, roughness: 1, metalness: 0 });
+    this.card = new THREE.MeshStandardMaterial({ color: COLORS.card, roughness: 0.96, metalness: 0 });
     patchGroundAO(this.card);
+    // Subtle low-opacity graphite edge lines (~14%) on context buildings like a studio maquette
     this.cardEdge = new THREE.LineBasicMaterial({
       color: COLORS.ink,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.14,
       depthWrite: false,
     });
     this.ground = new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1, metalness: 0 });
-    // pulled towards the camera so the ROW strip never z-fights the ground plane it lies on
-    this.road = new THREE.MeshStandardMaterial({ color: COLORS.road, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    this.road = new THREE.MeshStandardMaterial({ color: COLORS.road, roughness: 0.98, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     this.plotInk = new THREE.MeshBasicMaterial({ color: COLORS.ink });
-    this.plotHairline = new THREE.MeshBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.55 });
-    // handles are ground objects: opaque and depth-tested, so the translucent envelope and
-    // nearby buildings sit in front of them (no polka dots shining through the volume)
+    this.plotHairline = new THREE.MeshBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.38 });
     this.handleFill = new THREE.MeshBasicMaterial({ color: COLORS.panel });
     this.handleMidFill = new THREE.MeshBasicMaterial({ color: COLORS.paper });
     this.handleEdge = new THREE.MeshBasicMaterial({ color: COLORS.ink });
     this.concept = new THREE.MeshStandardMaterial({
       color: COLORS.basswood,
-      roughness: 0.9,
+      roughness: 0.88,
       metalness: 0,
     });
     this.conceptParking = new THREE.MeshStandardMaterial({
       color: COLORS.parking,
-      roughness: 1,
+      roughness: 0.94,
       metalness: 0,
     });
-    this.conceptLobby = new THREE.MeshStandardMaterial({ color: COLORS.lobby, roughness: 1, metalness: 0 });
+    this.conceptLobby = new THREE.MeshStandardMaterial({ color: COLORS.lobby, roughness: 0.92, metalness: 0 });
     patchFacade(this.concept, 'glass');
     patchFacade(this.conceptParking, 'louvre');
     patchFacade(this.conceptLobby, 'lobby');
-    this.parapet = new THREE.MeshStandardMaterial({ color: COLORS.basswood, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
+    this.parapet = new THREE.MeshStandardMaterial({ color: COLORS.basswood, roughness: 0.88, metalness: 0, side: THREE.DoubleSide });
     this.roofDeck = new THREE.MeshBasicMaterial({ color: COLORS.chalk, side: THREE.DoubleSide });
-    this.roadAbut = new THREE.MeshStandardMaterial({ color: COLORS.roadAbut, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    this.rowEdge = new THREE.LineBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.85 });
-    this.farRowEdge = new THREE.LineDashedMaterial({ color: COLORS.fail, dashSize: 2.2, gapSize: 1.2 });
-    this.centreline = new THREE.LineDashedMaterial({ color: COLORS.ink2, dashSize: 3.0, gapSize: 1.2, transparent: true, opacity: 0.6 });
+    this.roadAbut = new THREE.MeshStandardMaterial({ color: COLORS.roadAbut, roughness: 0.98, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    this.rowEdge = new THREE.LineBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.55 });
+    this.farRowEdge = new THREE.LineDashedMaterial({ color: COLORS.fail, dashSize: 2.2, gapSize: 1.2, transparent: true, opacity: 0.7 });
+    this.centreline = new THREE.LineDashedMaterial({ color: COLORS.ink2, dashSize: 3.0, gapSize: 1.2, transparent: true, opacity: 0.45 });
     this.conceptGhost = new THREE.MeshStandardMaterial({
       color: COLORS.concept,
       roughness: 1,
@@ -244,15 +249,17 @@ export class ViewMaterials {
       opacity: 0.16,
       depthWrite: false,
     });
+    // Crisp low-opacity graphite edge lines (~16%) on study massing
     this.conceptEdge = new THREE.LineBasicMaterial({
       color: COLORS.ink,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.16,
+      depthWrite: false,
     });
     this.conceptFloor = new THREE.LineBasicMaterial({
       color: COLORS.ink,
       transparent: true,
-      opacity: 0.26,
+      opacity: 0.12,
       depthWrite: false,
     });
     this.ghostBuilding = new THREE.MeshStandardMaterial({
@@ -260,7 +267,7 @@ export class ViewMaterials {
       roughness: 1,
       metalness: 0,
       transparent: true,
-      opacity: 0.3,
+      opacity: 0.28,
       depthWrite: false,
     });
     this.ghostEdge = new THREE.LineDashedMaterial({
@@ -268,7 +275,7 @@ export class ViewMaterials {
       dashSize: 1.4,
       gapSize: 1.1,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.45,
     });
     this.pin = new THREE.MeshBasicMaterial({
       color: COLORS.fail,
@@ -290,17 +297,17 @@ export class ViewMaterials {
         side: THREE.DoubleSide,
       });
     this.site = {
-      'fire-road': site(0xd2cabb),
-      'fire-truck-pad': site(COLORS.pass, 0.24),
-      'ambulance-pad': site(COLORS.pass, 0.24),
-      'surface-parking': site(0xd7d0c3),
-      permeable: site(COLORS.pass, 0.32),
-      pavers: site(0xe3ddd1),
-      paved: site(0xdcd5c8),
-      driveway: site(0xd7d0c3),
-      'rear-lane': site(0xd2cabb),
-      'light-court': site(0xefe9de),
-      courtyard: site(0xefe9de),
+      'fire-road': site(0xd6d2c9),
+      'fire-truck-pad': site(COLORS.turf, 0.72),
+      'ambulance-pad': site(COLORS.turf, 0.72),
+      'surface-parking': site(0xd9d5cd),
+      permeable: site(COLORS.turf, 0.86),
+      pavers: site(0xe2ded6),
+      paved: site(0xdcd8d0),
+      driveway: site(0xd9d5cd),
+      'rear-lane': site(0xd6d2c9),
+      'light-court': site(0xece9e2),
+      courtyard: site(COLORS.turf, 0.84),
     };
   }
 

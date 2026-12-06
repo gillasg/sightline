@@ -11,7 +11,6 @@ import {
   extrudePolygons, extrudeRing, floorLineSegments, lineSegmentsGeometry, multiPolygonContourSegments, planarGeometry } from './geometry';
 import type { ViewMaterials } from './materials';
 import { constantAttribute } from './facade';
-import { distanceToRing, pointInRing } from './pick';
 import type { Polygon, Ring, Vec2 } from '../contracts/geometry';
 
 export interface PinLabel {
@@ -173,8 +172,6 @@ export class ConceptLayer {
       }
     }
 
-    if (!ghost) this.addTrees(concept, focus, materials);
-
     if (!ghost && floorPairs.length > 0) {
       const g = lineSegmentsGeometry(floorPairs);
       if (g) {
@@ -200,8 +197,7 @@ export class ConceptLayer {
     g.computeBoundingSphere();
     // floor phase for the procedural facade (slab bands land on the real floor lines)
     constantAttribute(g, 'aFloor', [z0, (z1 - z0) / Math.max(1, prism.floors)]);
-    // parking in cool flat stone grey, lobby in warm stone, saleable floors in basswood:
-    // parking drag reads at a glance, like a study model
+    // parking in cool pale stone-grey, lobby in pale stone, upper floors in warm architectural stone/basswood
     const useMat = ghost ? bodyMat : prism.use === 'parking' ? materials.conceptParking : prism.use === 'lobby' ? materials.conceptLobby : materials.concept;
     const mesh = new THREE.Mesh(g, useMat);
     mesh.castShadow = !ghost;
@@ -238,86 +234,6 @@ export class ConceptLayer {
     const mesh = new THREE.Mesh(g, materials.roofMark);
     mesh.renderOrder = 9;
     this.group.add(mesh);
-  }
-
-  /**
-   * Studio-model trees, sparse: on planted ground (never the fire road or truck pads),
-   * in courtyards, and on podium terraces around a slimmer shaft.
-   */
-  private addTrees(concept: Concept, focus: Focus, materials: ViewMaterials): void {
-    const design = concept.design;
-    if (!design) return;
-    const spots: { p: Vec2; z: number }[] = [];
-    const keepOut = design.site.filter((e) => e.kind === 'fire-road' || e.kind === 'fire-truck-pad' || e.kind === 'ambulance-pad' || e.kind === 'driveway').map((e) => e.area);
-    const ground = design.buildings.flatMap((b) => b.prisms.filter((p) => p.z0 <= 0.05 && p.z1 > 0.05).map((p) => p.footprint));
-    const inside = (p: Vec2, poly: Polygon) => pointInRing(p, poly.outer) && !poly.holes.some((h) => pointInRing(p, h));
-    const scatter = (area: Polygon, z: number, margin: number, blocked: Polygon[], spacing: number) => {
-      let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
-      for (const [x, y] of area.outer) {
-        minX = Math.min(minX, x); maxX = Math.max(maxX, x); minY = Math.min(minY, y); maxY = Math.max(maxY, y);
-      }
-      let k = 0;
-      for (let y = minY + spacing / 2; y < maxY; y += spacing) {
-        for (let x = minX + spacing / 2; x < maxX; x += spacing) {
-          k++;
-          // deterministic jitter so schemes look planted, not gridded, and never flicker
-          const h = Math.sin(k * 12.9898 + x * 0.17 + y * 0.31) * 43758.5453;
-          const j = h - Math.floor(h);
-          const p: Vec2 = [x + (j - 0.5) * spacing * 0.45, y + (((j * 7.3) % 1) - 0.5) * spacing * 0.45];
-          if (!inside(p, area)) continue;
-          if (distanceToRing(p, area.outer) < margin || area.holes.some((r) => distanceToRing(p, r) < margin)) continue;
-          if (blocked.some((b) => inside(p, b) || distanceToRing(p, b.outer) < margin)) continue;
-          spots.push({ p, z });
-        }
-      }
-    };
-    for (const el of design.site) {
-      if (el.kind !== 'permeable' && el.kind !== 'courtyard') continue;
-      // small courts get a tighter grid so a garden court still reads as planted
-      const small = el.kind === 'courtyard' || Math.abs(ringArea2(el.area.outer)) < 320;
-      scatter(el.area, 0, small ? 1.3 : 1.6, [...keepOut, ...ground], small ? 4.5 : 7.5);
-    }
-    for (const b of design.buildings) {
-      for (const prism of b.prisms) {
-        const above = b.prisms.filter((o) => o !== prism && Math.abs(o.z0 - prism.z1) < 0.05);
-        // podium-level terraces only: a tower's upper set-backs stay bare roof
-        if (!above.length || prism.z1 < 3 || prism.z1 > 30) continue;
-        const own = Math.abs(ringArea2(prism.footprint.outer));
-        const upper = above.reduce((s2, o) => s2 + Math.abs(ringArea2(o.footprint.outer)), 0);
-        if (upper > own * 0.75) continue;
-        scatter(prism.footprint, prism.z1 + 0.05, 1.25, above.map((o) => o.footprint), 5);
-      }
-    }
-    if (!spots.length) return;
-    const n = Math.min(spots.length, 70);
-    const crownGeo = new THREE.IcosahedronGeometry(1.35, 0);
-    const trunkGeo = new THREE.CylinderGeometry(0.09, 0.12, 1.7, 5);
-    const crowns = new THREE.InstancedMesh(crownGeo, materials.treeCrown, n);
-    const trunks = new THREE.InstancedMesh(trunkGeo, materials.treeTrunk, n);
-    const m = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const sc = new THREE.Vector3();
-    const pos = new THREE.Vector3();
-    const step = spots.length / n;
-    for (let i = 0; i < n; i++) {
-      const { p, z } = spots[Math.floor(i * step)];
-      const r = 0.82 + (((p[0] * 3.1 + p[1] * 1.7) % 1) + 1) % 1 * 0.36;
-      q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (p[0] + p[1]) % 6.283);
-      pos.set(p[0] - focus.x, z + 0.85 * r, -(p[1] - focus.y));
-      m.compose(pos, q, sc.set(r, r, r));
-      trunks.setMatrixAt(i, m);
-      pos.set(p[0] - focus.x, z + 2.45 * r, -(p[1] - focus.y));
-      m.compose(pos, q, sc.set(r, r * 1.12, r));
-      crowns.setMatrixAt(i, m);
-    }
-    for (const o of [crowns, trunks]) {
-      o.castShadow = true;
-      o.receiveShadow = true;
-      o.renderOrder = 5;
-      o.name = 'model-trees';
-      o.computeBoundingSphere();
-      this.group.add(o);
-    }
   }
 
   /**
@@ -407,14 +323,4 @@ export class ConceptLayer {
     this.clear();
     this.group.removeFromParent();
   }
-}
-
-function ringArea2(r: Ring): number {
-  let a = 0;
-  for (let i = 0; i < r.length; i++) {
-    const p = r[i];
-    const q = r[(i + 1) % r.length];
-    a += p[0] * q[1] - q[0] * p[1];
-  }
-  return a / 2;
 }

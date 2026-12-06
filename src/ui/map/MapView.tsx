@@ -4,10 +4,20 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 import type { Feature, FeatureCollection, GeoJSON } from 'geojson';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Ring, Vec2 } from '../../contracts/geometry';
+import type { ContextBuilding, PresetPlot } from '../../contracts/site';
 import { lonLatToWorld, worldToLonLat } from '../../contracts/frame';
 import { useApp } from '../../app/store';
+import { loadTiles } from '../../data/loader';
+import { studyPlotFromFootprint } from '../../app/buildingPlot';
+import { resolveSite } from '../../data/resolveSite';
+import { PRESETS } from '../site';
 import { cn } from '../cn';
 import { MapSearch, type SearchHit } from './MapSearch';
+
+const EMPTY_FC: FeatureCollection = {
+  type: 'FeatureCollection',
+  features: [],
+};
 
 const EMPTY_LINE: Feature = {
   type: 'Feature',
@@ -15,10 +25,12 @@ const EMPTY_LINE: Feature = {
   geometry: { type: 'LineString', coordinates: [] },
 };
 
-const EMPTY_POINTS: FeatureCollection = {
-  type: 'FeatureCollection',
-  features: [],
-};
+const EXAMPLE_CHIPS: { id: PresetPlot['id']; label: string }[] = [
+  { id: 'soi22', label: 'Sukhumvit Soi 22' },
+  { id: 'narrow-soi', label: 'Narrow Soi 41' },
+  { id: 'corner-l', label: 'Corner L-Plot' },
+  { id: 'soi26', label: 'Soi 26 Large' },
+];
 
 setWorkerUrl(workerUrl);
 
@@ -72,6 +84,34 @@ function draftFeatures(vertices: Vec2[]): { line: Feature; points: FeatureCollec
   };
 }
 
+function buildingsGeoJSON(buildings: ContextBuilding[]): FeatureCollection {
+  const features: Feature[] = [];
+  for (const b of buildings) {
+    if (b.footprint.length < 3) continue;
+    const coords = b.footprint.map(([x, y]) => worldToLonLat(x, y));
+    features.push({
+      type: 'Feature',
+      properties: { id: b.id, height: b.height },
+      geometry: { type: 'Polygon', coordinates: [[...coords, coords[0]]] },
+    });
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+function buildingFeature(b: ContextBuilding): FeatureCollection {
+  const coords = b.footprint.map(([x, y]) => worldToLonLat(x, y));
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: { id: b.id },
+        geometry: { type: 'Polygon', coordinates: [[...coords, coords[0]]] },
+      },
+    ],
+  };
+}
+
 function setSource(map: MapLibreMap, id: string, data: GeoJSON): void {
   const source = map.getSource(id) as GeoJSONSource | undefined;
   void source?.setData(data);
@@ -86,7 +126,6 @@ function isPair(value: unknown): value is [number, number] {
   );
 }
 
-/** Best-effort reader for the optional data/zones.json (WORLD-frame rings). */
 function ringsFrom(raw: unknown, depth = 0): Ring[] {
   if (depth > 8 || raw == null) return [];
   if (Array.isArray(raw)) {
@@ -123,15 +162,27 @@ function distance(a: Vec2, b: Vec2): number {
   return Math.hypot(a[0] - b[0], a[1] - b[1]);
 }
 
-function ToolButton({ children, onClick, disabled, strong }: { children: React.ReactNode; onClick: () => void; disabled?: boolean; strong?: boolean }) {
+function ActionButton({
+  children,
+  onClick,
+  disabled,
+  strong,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  disabled?: boolean;
+  strong?: boolean;
+}) {
   return (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
       className={cn(
-        'sl-focus inline-flex min-h-[44px] items-center rounded-[2px] border px-2.5 text-[11px] disabled:opacity-40 lg:min-h-[28px]',
-        strong ? 'border-ink bg-ink text-panel' : 'border-hairline bg-panel text-ink hover:bg-card/60',
+        'sl-focus inline-flex min-h-[36px] items-center justify-center rounded-[6px] border px-3 text-[11.5px] font-medium transition-colors disabled:opacity-40 lg:min-h-[30px]',
+        strong
+          ? 'border-ink bg-ink text-panel hover:bg-ink/90'
+          : 'border-hairline bg-panel text-ink hover:bg-paper',
       )}
     >
       {children}
@@ -141,17 +192,27 @@ function ToolButton({ children, onClick, disabled, strong }: { children: React.R
 
 export default function MapView() {
   const plot = useApp((s) => s.plot);
+  const hasEntered3D = useApp((s) => s.hasEntered3D);
+  const mapStartDraw = useApp((s) => s.mapStartDraw);
+  const clearMapStartDraw = useApp((s) => s.clearMapStartDraw);
   const setPlot = useApp((s) => s.setPlot);
+  const setPreset = useApp((s) => s.setPreset);
   const setView = useApp((s) => s.setView);
+  const setMode = useApp((s) => s.setMode);
+
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
   const plotRef = useRef(plot);
   const initialPlotRef = useRef(plot);
+  const hasEnteredRef = useRef(hasEntered3D);
   const verticesRef = useRef<Vec2[]>([]);
   const drawingRef = useRef(false);
   const finishRef = useRef<() => void>(() => {});
+  const buildingsByIdRef = useRef<Map<string, ContextBuilding>>(new Map());
+  const hoveredIdRef = useRef<string | null>(null);
+
   const [ready, setReady] = useState(false);
-  const [drawing, setDrawing] = useState(false);
+  const [drawing, setDrawing] = useState(() => useApp.getState().mapStartDraw);
   const [vertexCount, setVertexCount] = useState(0);
   const [hint, setHint] = useState<string | null>(null);
   const [drawVersion, setDrawVersion] = useState(0);
@@ -162,23 +223,49 @@ export default function MapView() {
   }, [plot]);
 
   useEffect(() => {
+    hasEnteredRef.current = hasEntered3D;
+  }, [hasEntered3D]);
+
+  useEffect(() => {
     drawingRef.current = drawing;
   }, [drawing]);
+
+  useEffect(() => {
+    if (mapStartDraw) clearMapStartDraw();
+    return useApp.subscribe((state, prev) => {
+      if (state.mapStartDraw && !prev.mapStartDraw) {
+        verticesRef.current = [];
+        setVertexCount(0);
+        setHint(null);
+        setDrawing(true);
+        setDrawVersion((v) => v + 1);
+        state.clearMapStartDraw();
+      }
+    });
+  }, [mapStartDraw, clearMapStartDraw]);
+
+  const enter3DWithPlot = useCallback(
+    (ring: Ring) => {
+      setPlot(ring, { commit: true });
+      setDrawing(false);
+      setHint(null);
+      verticesRef.current = [];
+      setVertexCount(0);
+      setDrawVersion((v) => v + 1);
+      if (useApp.getState().mode === 'laws') setMode('allowed');
+      setView('3d');
+    },
+    [setMode, setPlot, setView],
+  );
 
   const finish = useCallback(() => {
     const vertices = verticesRef.current;
     if (vertices.length < 3) {
-      setHint('Place at least three vertices before closing the plot.');
+      setHint('Place at least three corners to close your plot.');
       return;
     }
-    setPlot(vertices.map(([x, y]) => [x, y] as Vec2), { commit: true });
-    setDrawing(false);
-    setHint(null);
-    verticesRef.current = [];
-    setVertexCount(0);
-    setDrawVersion((v) => v + 1);
-    setView('3d');
-  }, [setPlot, setView]);
+    enter3DWithPlot(vertices.map(([x, y]) => [x, y] as Vec2));
+  }, [enter3DWithPlot]);
 
   useEffect(() => {
     finishRef.current = finish;
@@ -189,44 +276,23 @@ export default function MapView() {
     setVertexCount(verticesRef.current.length);
     setDrawVersion((v) => v + 1);
   }, []);
+
   const clear = useCallback(() => {
     verticesRef.current = [];
     setVertexCount(0);
     setHint(null);
     setDrawVersion((v) => v + 1);
   }, []);
-  const start = useCallback(() => {
+
+  const startDraw = useCallback(() => {
     verticesRef.current = [];
     setVertexCount(0);
     setHint(null);
     setDrawing(true);
     setDrawVersion((v) => v + 1);
   }, []);
-  // keep the tools below the top bar and any notice banner
-  const [topInset, setTopInset] = useState(76);
-  useEffect(() => {
-    const measure = () => {
-      const el = document.querySelector('[data-chrome="top"]');
-      if (el) setTopInset(Math.round(el.getBoundingClientRect().bottom));
-    };
-    measure();
-    const id = window.setInterval(measure, 500);
-    return () => window.clearInterval(id);
-  }, []);
 
-  const goTo = useCallback((h: SearchHit) => {
-    const map = mapRef.current;
-    if (!map) return;
-    if (h.kind === 'station') {
-      map.flyTo({ center: worldToLonLat(h.min[0], h.min[1]), zoom: 17, duration: 700 });
-      return;
-    }
-    const b = new LngLatBounds(worldToLonLat(h.min[0], h.min[1]), worldToLonLat(h.min[0], h.min[1]));
-    b.extend(worldToLonLat(h.max[0], h.max[1]));
-    map.fitBounds(b, { padding: 72, maxZoom: 17.5, duration: 700 });
-  }, []);
-
-  const cancel = useCallback(() => {
+  const cancelDraw = useCallback(() => {
     setDrawing(false);
     setHint(null);
     verticesRef.current = [];
@@ -234,93 +300,209 @@ export default function MapView() {
     setDrawVersion((v) => v + 1);
   }, []);
 
+  const pickPreset = useCallback(
+    (id: PresetPlot['id']) => {
+      setPreset(id);
+      if (useApp.getState().mode === 'laws') setMode('allowed');
+      setView('3d');
+    },
+    [setMode, setPreset, setView],
+  );
+
+  const goTo = useCallback((h: SearchHit) => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (h.kind === 'station') {
+      map.flyTo({ center: worldToLonLat(h.min[0], h.min[1]), zoom: 16.8, duration: 650 });
+      return;
+    }
+    const b = new LngLatBounds(worldToLonLat(h.min[0], h.min[1]), worldToLonLat(h.min[0], h.min[1]));
+    b.extend(worldToLonLat(h.max[0], h.max[1]));
+    map.fitBounds(b, { padding: 80, maxZoom: 17.2, duration: 650 });
+  }, []);
+
   useEffect(() => {
     if (!containerRef.current) return;
-    const start = centroid(initialPlotRef.current);
-    const center: [number, number] = worldToLonLat(start[0], start[1]);
+    const startCenter = centroid(initialPlotRef.current);
+    const center: [number, number] = worldToLonLat(startCenter[0], startCenter[1]);
     const map = new MapLibreMap({
       container: containerRef.current,
       style: 'https://tiles.openfreemap.org/styles/positron',
       center,
-      zoom: 16,
+      zoom: 16.0,
       attributionControl: false,
       doubleClickZoom: true,
     });
     mapRef.current = map;
 
+    const dataBase = import.meta.env.BASE_URL;
+    let tilesTimer = 0;
+    let alive = true;
+
+    const refreshVisibleBuildings = () => {
+      if (!alive || !map.isStyleLoaded()) return;
+      if (map.getZoom() < 14.5) {
+        buildingsByIdRef.current = new Map();
+        setSource(map, 'bma-buildings', EMPTY_FC);
+        setSource(map, 'bma-building-hover', EMPTY_FC);
+        return;
+      }
+      const b = map.getBounds();
+      const sw = lonLatToWorld(b.getWest(), b.getSouth());
+      const ne = lonLatToWorld(b.getEast(), b.getNorth());
+      // Clamp request bbox so zoomed-out pans never fetch the entire city at once
+      const cx = (sw[0] + ne[0]) / 2;
+      const cy = (sw[1] + ne[1]) / 2;
+      const halfX = Math.min(650, Math.abs(ne[0] - sw[0]) / 2 + 100);
+      const halfY = Math.min(650, Math.abs(ne[1] - sw[1]) / 2 + 100);
+      void loadTiles(
+        { minX: cx - halfX, minY: cy - halfY, maxX: cx + halfX, maxY: cy + halfY },
+        dataBase,
+      )
+        .then((tiles) => {
+          if (!alive) return;
+          const byId = new Map<string, ContextBuilding>();
+          for (const t of tiles) {
+            for (const bld of t.buildings) {
+              if (!byId.has(bld.id)) byId.set(bld.id, bld);
+            }
+          }
+          buildingsByIdRef.current = byId;
+          setSource(map, 'bma-buildings', buildingsGeoJSON([...byId.values()]));
+        })
+        .catch(() => undefined);
+    };
+
+    const scheduleTiles = () => {
+      window.clearTimeout(tilesTimer);
+      tilesTimer = window.setTimeout(refreshVisibleBuildings, 160);
+    };
+
     map.on('load', () => {
-      const initialPlot = plotRef.current;
-      const features = plotFeatures(initialPlot);
-      map.addSource('plot', { type: 'geojson', data: features.fill });
-      map.addLayer({
-        id: 'plot-fill',
-        type: 'fill',
-        source: 'plot',
-        paint: { 'fill-color': '#1F1D1A', 'fill-opacity': 0.04 },
-      });
-      map.addSource('plot-line', { type: 'geojson', data: features.line });
-      map.addLayer({
-        id: 'plot-line',
-        type: 'line',
-        source: 'plot-line',
-        paint: { 'line-color': '#1F1D1A', 'line-width': 1.5 },
-      });
-
-      map.addSource('draft-line', { type: 'geojson', data: EMPTY_LINE });
-      map.addLayer({
-        id: 'draft-line',
-        type: 'line',
-        source: 'draft-line',
-        paint: { 'line-color': '#1F1D1A', 'line-width': 1.25, 'line-dasharray': [2, 1.5] },
-      });
-      map.addSource('draft-points', { type: 'geojson', data: EMPTY_POINTS });
-      map.addLayer({
-        id: 'draft-points',
-        type: 'circle',
-        source: 'draft-points',
-        paint: {
-          'circle-radius': ['case', ['get', 'first'], 4.5, 3],
-          'circle-color': '#FBF8F2',
-          'circle-stroke-color': '#1F1D1A',
-          'circle-stroke-width': 1.25,
-        },
-      });
-
-      map.addSource('zones', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      // 1. Zone Y.10 boundary patches
+      map.addSource('zones', { type: 'geojson', data: EMPTY_FC });
       map.addLayer({
         id: 'zones-fill',
         type: 'fill',
         source: 'zones',
-        paint: { 'fill-color': '#B08A3E', 'fill-opacity': 0.09 },
+        paint: { 'fill-color': '#B89342', 'fill-opacity': 0.11 },
       });
       map.addLayer({
         id: 'zones-line',
         type: 'line',
         source: 'zones',
-        paint: { 'line-color': '#8A6D3B', 'line-width': 1.25, 'line-opacity': 0.75, 'line-dasharray': [3, 1.5] },
+        paint: { 'line-color': '#9E7832', 'line-width': 1.25, 'line-opacity': 0.65, 'line-dasharray': [3, 2] },
       });
 
-      void fetch(`${import.meta.env.BASE_URL}data/zones.json`)
+      // 2. Clickable baked building footprints
+      map.addSource('bma-buildings', { type: 'geojson', data: EMPTY_FC });
+      map.addLayer({
+        id: 'bma-buildings-fill',
+        type: 'fill',
+        source: 'bma-buildings',
+        paint: { 'fill-color': '#DFD8CC', 'fill-opacity': 0.72 },
+      });
+      map.addLayer({
+        id: 'bma-buildings-line',
+        type: 'line',
+        source: 'bma-buildings',
+        paint: { 'line-color': '#7A736A', 'line-width': 0.8, 'line-opacity': 0.55 },
+      });
+
+      // 3. Hovered building highlight
+      map.addSource('bma-building-hover', { type: 'geojson', data: EMPTY_FC });
+      map.addLayer({
+        id: 'bma-building-hover-fill',
+        type: 'fill',
+        source: 'bma-building-hover',
+        paint: { 'fill-color': '#9E7832', 'fill-opacity': 0.3 },
+      });
+      map.addLayer({
+        id: 'bma-building-hover-line',
+        type: 'line',
+        source: 'bma-building-hover',
+        paint: { 'line-color': '#1C1917', 'line-width': 1.8 },
+      });
+
+      // 4. Current study plot (shown once user has selected a site)
+      const initialFeatures = hasEnteredRef.current
+        ? plotFeatures(plotRef.current)
+        : { fill: EMPTY_FC, line: EMPTY_LINE };
+      map.addSource('plot', { type: 'geojson', data: initialFeatures.fill });
+      map.addLayer({
+        id: 'plot-fill',
+        type: 'fill',
+        source: 'plot',
+        paint: { 'fill-color': '#5C7854', 'fill-opacity': 0.16 },
+      });
+      map.addSource('plot-line', { type: 'geojson', data: initialFeatures.line });
+      map.addLayer({
+        id: 'plot-line',
+        type: 'line',
+        source: 'plot-line',
+        paint: { 'line-color': '#1C1917', 'line-width': 2 },
+      });
+
+      // 5. Polygon draw draft
+      map.addSource('draft-line', { type: 'geojson', data: EMPTY_LINE });
+      map.addLayer({
+        id: 'draft-line',
+        type: 'line',
+        source: 'draft-line',
+        paint: { 'line-color': '#1C1917', 'line-width': 1.5, 'line-dasharray': [2, 1.5] },
+      });
+      map.addSource('draft-points', { type: 'geojson', data: EMPTY_FC });
+      map.addLayer({
+        id: 'draft-points',
+        type: 'circle',
+        source: 'draft-points',
+        paint: {
+          'circle-radius': ['case', ['get', 'first'], 5.5, 3.5],
+          'circle-color': '#FAF9F6',
+          'circle-stroke-color': '#1C1917',
+          'circle-stroke-width': 1.5,
+        },
+      });
+
+      void fetch(`${dataBase}data/zones.json`)
         .then((response) => (response.ok ? response.json() : null))
         .then((raw) => {
-          if (raw) setSource(map, 'zones', zonesGeoJSON(raw));
+          if (alive && raw) setSource(map, 'zones', zonesGeoJSON(raw));
         })
         .catch(() => undefined);
 
-      const bounds = new LngLatBounds();
-      for (const [x, y] of initialPlot) bounds.extend(worldToLonLat(x, y));
-      if (bounds.isEmpty() === false) map.fitBounds(bounds, { padding: 64, maxZoom: 18, duration: 0 });
+      refreshVisibleBuildings();
       setReady(true);
       setMapError(null);
-      // "Draw my own…" lands straight in drawing mode
-      if (useApp.getState().presetId === 'custom') setDrawing(true);
     });
 
-    // expose the view centre for automated checks (no visual effect)
     map.on('moveend', () => {
       const c = map.getCenter();
       containerRef.current?.setAttribute('data-center', `${c.lng.toFixed(5)},${c.lat.toFixed(5)}`);
+      scheduleTiles();
     });
+
+    map.on('mousemove', 'bma-buildings-fill', (event) => {
+      if (drawingRef.current) return;
+      const id = event.features?.[0]?.properties?.id as string | undefined;
+      if (!id) return;
+      map.getCanvas().style.cursor = 'pointer';
+      if (id !== hoveredIdRef.current) {
+        hoveredIdRef.current = id;
+        const bld = buildingsByIdRef.current.get(id);
+        if (bld) setSource(map, 'bma-building-hover', buildingFeature(bld));
+      }
+    });
+
+    map.on('mouseleave', 'bma-buildings-fill', () => {
+      if (drawingRef.current) return;
+      map.getCanvas().style.cursor = '';
+      if (hoveredIdRef.current !== null) {
+        hoveredIdRef.current = null;
+        setSource(map, 'bma-building-hover', EMPTY_FC);
+      }
+    });
+
     map.on('error', (event) => {
       if (map.loaded()) return;
       const message = event.error instanceof Error ? event.error.message : 'Map style or tiles failed to load.';
@@ -328,17 +510,44 @@ export default function MapView() {
     });
 
     map.on('click', (event) => {
-      if (!drawingRef.current) return;
-      if (event.originalEvent.detail > 1) return;
-      const world: Vec2 = lonLatToWorld(event.lngLat.lng, event.lngLat.lat);
-      const vertices = verticesRef.current;
-      if (vertices.length >= 3 && distance(world, vertices[0]) < 8) {
-        finishRef.current();
+      if (drawingRef.current) {
+        if (event.originalEvent.detail > 1) return;
+        const world: Vec2 = lonLatToWorld(event.lngLat.lng, event.lngLat.lat);
+        const vertices = verticesRef.current;
+        if (vertices.length >= 3 && distance(world, vertices[0]) < 8) {
+          finishRef.current();
+          return;
+        }
+        verticesRef.current = [...vertices, world];
+        setVertexCount(verticesRef.current.length);
+        setDrawVersion((v) => v + 1);
         return;
       }
-      verticesRef.current = [...vertices, world];
-      setVertexCount(verticesRef.current.length);
-      setDrawVersion((v) => v + 1);
+
+      // Click any real building footprint on the 2D map to jump straight into 3D
+      const hits = map.queryRenderedFeatures(event.point, { layers: ['bma-buildings-fill'] });
+      const id = hits[0]?.properties?.id as string | undefined;
+      if (!id) return;
+      const bld = buildingsByIdRef.current.get(id);
+      if (!bld) return;
+      const study = studyPlotFromFootprint(bld.footprint);
+      if (!study.ok) {
+        setHint(study.reason ?? 'That footprint is too small to study — try a larger building or draw a custom plot.');
+        return;
+      }
+      const sd = useApp.getState().siteData;
+      if (sd) {
+        try {
+          const resolved = resolveSite(study.ring, sd);
+          if (resolved.zone.fractionInY10 < 0.5) {
+            setHint('That building lies outside Bangkok Zone Y.10. Click inside the warm gold shaded zone.');
+            return;
+          }
+        } catch {
+          /* allow if site resolution fails */
+        }
+      }
+      enter3DWithPlot(study.ring);
     });
 
     map.on('dblclick', (event) => {
@@ -348,19 +557,26 @@ export default function MapView() {
     });
 
     return () => {
+      alive = false;
+      window.clearTimeout(tilesTimer);
       map.remove();
       mapRef.current = null;
     };
-  }, []);
+  }, [enter3DWithPlot]);
 
   useEffect(() => {
     if (!ready) return;
     const map = mapRef.current;
     if (!map) return;
+    if (!hasEntered3D) {
+      setSource(map, 'plot', EMPTY_FC);
+      setSource(map, 'plot-line', EMPTY_LINE);
+      return;
+    }
     const features = plotFeatures(plot);
     setSource(map, 'plot', features.fill);
     setSource(map, 'plot-line', features.line);
-  }, [ready, plot]);
+  }, [ready, plot, hasEntered3D]);
 
   useEffect(() => {
     if (!ready) return;
@@ -375,68 +591,128 @@ export default function MapView() {
     if (!ready) return;
     const map = mapRef.current;
     if (!map) return;
-    if (drawing) map.doubleClickZoom.disable();
-    else map.doubleClickZoom.enable();
+    if (drawing) {
+      map.doubleClickZoom.disable();
+      hoveredIdRef.current = null;
+      setSource(map, 'bma-building-hover', EMPTY_FC);
+    } else {
+      map.doubleClickZoom.enable();
+    }
     map.getCanvas().style.cursor = drawing ? 'crosshair' : '';
   }, [ready, drawing]);
 
   useEffect(() => {
     if (!drawing) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') cancel();
+      if (event.key === 'Escape') cancelDraw();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [drawing, cancel]);
+  }, [drawing, cancelDraw]);
+
+  // Keep preset list referenced for tooltips
+  const presetDesc = (id: PresetPlot['id']) => PRESETS.find((p) => p.id === id)?.shows;
 
   return (
-    <div className="absolute inset-0 z-[2]">
-      <div ref={containerRef} className="h-full w-full" aria-label="2D locator map" />
+    <div className="absolute inset-0 z-[5] bg-paper">
+      <div ref={containerRef} className="h-full w-full" aria-label="2D Bangkok Zone Y.10 Map" />
 
+      {/* Minimal, calm floating entry / draw card (top-left, never a blocking modal) */}
       <div
-        className="pointer-events-auto absolute left-3 z-[3] flex max-w-[calc(100%-24px)] flex-col gap-1.5 lg:max-w-[calc(100%-424px)]"
-        style={{ top: topInset + 10 }}
+        data-testid="map-entry-card"
+        className="pointer-events-auto absolute left-3 top-[60px] z-[6] w-[min(336px,calc(100vw-24px))] rounded-[12px] border border-hairline bg-panel/96 p-4 shadow-[0_12px_36px_rgba(28,25,23,0.12)] backdrop-blur-md lg:left-4 lg:top-[64px]"
       >
         {drawing ? (
-          <>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="rounded-[2px] border border-ink bg-panel px-2.5 py-1.5 text-[11px] leading-snug text-ink">
-                Click corners inside <span className="text-flag">Y.10</span> · double-click to close
-                <span className="num ml-1.5 text-ink-2">{vertexCount} placed</span>
+          <div>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[13px] font-semibold text-ink">Draw custom plot</span>
+              <span className="num text-[11px] text-ink-2">{vertexCount} corners</span>
+            </div>
+            <p className="mt-1 text-[11.5px] leading-snug text-ink-2">
+              Click corners inside the shaded <span className="font-medium text-flag">Zone Y.10</span> area. Double-click or click the first point to finish.
+            </p>
+            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+              <ActionButton onClick={undo} disabled={vertexCount === 0}>Undo</ActionButton>
+              <ActionButton onClick={clear} disabled={vertexCount === 0}>Clear</ActionButton>
+              <ActionButton onClick={finish} disabled={vertexCount < 3} strong>
+                Study in 3D
+              </ActionButton>
+              <button
+                type="button"
+                onClick={cancelDraw}
+                className="sl-focus ml-auto px-2 py-1 text-[11px] text-ink-2 hover:text-ink"
+              >
+                Cancel
+              </button>
+            </div>
+            {hint ? <p className="mt-2.5 text-[11px] leading-snug text-flag">{hint}</p> : null}
+          </div>
+        ) : (
+          <div>
+            <div className="flex items-baseline justify-between gap-2">
+              <span className="text-[11px] font-medium text-flag">Bangkok Zone Y.10</span>
+              {hasEntered3D ? (
+                <button
+                  type="button"
+                  onClick={() => setView('3d')}
+                  className="sl-focus text-[11px] font-medium text-ink-2 hover:text-ink"
+                >
+                  Back to 3D →
+                </button>
+              ) : null}
+            </div>
+            <p className="mt-1 text-[13px] font-medium leading-[1.4] text-ink">
+              Pick a plot in Bangkok Zone Y.10 to see what you can build in 3D.
+            </p>
+
+            <div className="mt-3 flex items-center gap-2">
+              <ActionButton onClick={startDraw} strong>
+                Draw custom plot
+              </ActionButton>
+              <span className="text-[11px] leading-tight text-ink-2">
+                or click any building on the map
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <ToolButton onClick={undo} disabled={vertexCount === 0}>Undo</ToolButton>
-              <ToolButton onClick={clear} disabled={vertexCount === 0}>Clear</ToolButton>
-              <ToolButton onClick={finish} disabled={vertexCount < 3} strong>
-                Done{vertexCount >= 3 ? ` · ${vertexCount} corners` : ''}
-              </ToolButton>
-              <ToolButton onClick={() => { cancel(); setView('3d'); }}>Cancel</ToolButton>
+
+            <div className="mt-3">
+              <MapSearch onPick={goTo} />
             </div>
-            {hint ? <span className="w-fit rounded-[2px] border border-flag/60 bg-panel px-2 py-1 text-[10px] text-flag">{hint}</span> : null}
-          </>
-        ) : (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="smallcaps rounded-[2px] border border-hairline bg-panel px-2 py-1.5 text-[9px] text-ink-2">
-              2D locator · <span className="text-flag">Y.10 shaded</span>
-            </span>
-            <ToolButton onClick={start} strong>Draw a plot</ToolButton>
-            <ToolButton onClick={() => setView('3d')}>Back to 3D</ToolButton>
+
+            {hint ? (
+              <p className="mt-2.5 rounded-[6px] border border-flag/35 bg-flag/[0.05] px-2.5 py-1.5 text-[11px] leading-snug text-flag">
+                {hint}
+              </p>
+            ) : null}
+
+            <div className="mt-3.5 border-t border-hairline/80 pt-3">
+              <div className="mb-2 text-[10px] font-medium text-ink-2">Verified examples</div>
+              <div className="flex flex-wrap gap-1.5">
+                {EXAMPLE_CHIPS.map((chip) => (
+                  <button
+                    key={chip.id}
+                    type="button"
+                    title={presetDesc(chip.id)}
+                    onClick={() => pickPreset(chip.id)}
+                    className="sl-focus rounded-full border border-hairline bg-paper/65 px-2.5 py-1 text-[11px] text-ink transition-colors hover:border-ink/40 hover:bg-panel"
+                  >
+                    {chip.label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
         )}
-        <MapSearch onPick={goTo} />
       </div>
-      <span className="pointer-events-none absolute bottom-2 left-3 z-[3] rounded-[2px] bg-panel/90 px-1.5 py-0.5 text-[8px] text-ink-2 max-lg:bottom-[120px]">
-        © OpenFreeMap · OpenStreetMap (ODbL) · zones: BMA CPUD 2556
+
+      <span className="pointer-events-none absolute bottom-3 left-3 z-[6] rounded-[4px] bg-panel/85 px-2 py-0.5 text-[9px] text-ink-2 backdrop-blur-sm">
+        © OpenFreeMap · OpenStreetMap (ODbL) · Zones: BMA CPUD 2556
       </span>
 
       {mapError ? (
-        <div className="absolute bottom-4 left-3 z-[3] max-w-[360px] rounded-[2px] border border-fail/50 bg-panel px-2 py-1.5 text-[10px] leading-snug text-fail">
-          <span aria-hidden="true" className="mr-1">✗</span>
-          Map could not load: {mapError}
+        <div className="absolute bottom-10 left-3 z-[6] max-w-[340px] rounded-[8px] border border-fail/40 bg-panel px-3 py-2 text-[11px] leading-snug text-fail shadow-sm">
+          Map tiles could not load: {mapError}
         </div>
       ) : null}
-
     </div>
   );
 }

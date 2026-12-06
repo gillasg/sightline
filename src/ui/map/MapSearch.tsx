@@ -80,11 +80,11 @@ export function MapSearch({ onPick }: { onPick(hit: SearchHit): void }) {
   const open = hits.length > 0 && active >= 0 && !hits.some((h) => h.label === q);
 
   return (
-    <div className="relative w-[min(260px,calc(100vw-24px))]">
+    <div className="relative w-full">
       <input
         type="search"
         value={q}
-        placeholder={siteData ? 'Find a station or road' : 'Loading places…'}
+        placeholder={siteData ? 'Search road or BTS/MRT station…' : 'Loading places…'}
         disabled={!siteData}
         aria-label="Find a station or road"
         data-testid="map-search"
@@ -98,19 +98,19 @@ export function MapSearch({ onPick }: { onPick(hit: SearchHit): void }) {
           else if (e.key === 'Enter' && hits[Math.max(0, active)]) choose(hits[Math.max(0, active)]);
           else if (e.key === 'Escape') setQ('');
         }}
-        className="sl-focus h-11 w-full rounded-[2px] border border-hairline bg-panel px-2.5 text-[11px] text-ink placeholder:text-ink-2/70 lg:h-8"
+        className="sl-focus h-9 w-full rounded-[6px] border border-hairline bg-paper/55 px-2.5 text-[11.5px] text-ink placeholder:text-ink-2/75 focus:bg-panel"
       />
       {open ? (
-        <ul role="listbox" className="absolute left-0 right-0 top-full z-[4] mt-1 max-h-[280px] overflow-y-auto rounded-[2px] border border-hairline bg-panel py-0.5 shadow-[0_6px_24px_rgba(31,29,26,0.12)]">
+        <ul role="listbox" className="absolute left-0 right-0 top-full z-[6] mt-1 max-h-[240px] overflow-y-auto rounded-[8px] border border-hairline bg-panel py-1 shadow-[0_10px_28px_rgba(28,25,23,0.12)]">
           {hits.map((h, i) => (
             <li key={`${h.kind}:${h.label}`} role="option" aria-selected={i === active}>
               <button
                 type="button"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => choose(h)}
-                className={cn('flex min-h-[40px] w-full items-center gap-2 px-2.5 text-left text-[11px] text-ink lg:min-h-[28px]', i === active ? 'bg-card/60' : 'hover:bg-card/40')}
+                className={cn('flex min-h-[36px] w-full items-center gap-2 px-2.5 text-left text-[11.5px] text-ink lg:min-h-[30px]', i === active ? 'bg-paper' : 'hover:bg-paper/70')}
               >
-                <span className="smallcaps w-10 shrink-0 text-[8px] text-ink-2">{h.kind === 'station' ? 'Rail' : 'Road'}</span>
+                <span className="smallcaps w-10 shrink-0 text-[8.5px] text-ink-2">{h.kind === 'station' ? 'Rail' : 'Road'}</span>
                 <span className="min-w-0 truncate">{h.label}</span>
               </button>
             </li>

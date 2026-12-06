@@ -1,194 +1,163 @@
 import { useState } from 'react';
 import type { BuildingType } from '../../contracts/engine';
 import { BUILDING_TYPE_LABEL } from '../../contracts/defaults';
-import { useApp, type PresetId } from '../../app/store';
-import { RULES } from '../registry';
-import { PRESETS, presetShows } from '../site';
-import { printSheet } from '../PrintSheet';
+import { useApp, type Mode, type PresetId } from '../../app/store';
+import { PRESETS, presetName } from '../site';
 import { cn } from '../cn';
 import { Field, POPOVER_CLASS, Segmented, usePopover } from './Primitives';
-import { plain } from '../format';
 
 const TYPES: BuildingType[] = ['condo', 'hotel', 'office', 'retail'];
 const TYPE_OPTIONS = TYPES.map((t) => ({ value: t, label: BUILDING_TYPE_LABEL[t] }));
 
-function Brand({ compact }: { compact?: boolean }) {
-  return (
-    <div className={cn('flex min-w-0 shrink-0 items-baseline gap-2', compact ? '' : 'pr-1')}>
-      <span className={cn('font-semibold leading-none tracking-tight text-ink', compact ? 'text-[15px]' : 'text-[18px]')}>
-        Sightline
-      </span>
-      {compact ? null : (
-        <span className="hidden whitespace-nowrap text-[10px] leading-none text-ink-2 min-[1560px]:inline">Bangkok Zone Y.10</span>
-      )}
-    </div>
-  );
-}
+const MODES: { value: Mode; label: string; short: string }[] = [
+  { value: 'allowed', label: 'Allowed Envelope', short: 'Envelope' },
+  { value: 'concepts', label: 'Concept Designs', short: 'Concepts' },
+  { value: 'laws', label: 'Laws & Plan', short: 'Laws' },
+];
 
-function PresetPicker({ touch, className }: { touch?: boolean; className?: string }) {
+function SitePicker({ touch }: { touch?: boolean }) {
+  const { open, setOpen, ref } = usePopover();
   const presetId = useApp((s) => s.presetId);
+  const view = useApp((s) => s.view);
+  const hasEntered3D = useApp((s) => s.hasEntered3D);
   const setPreset = useApp((s) => s.setPreset);
   const setView = useApp((s) => s.setView);
+  const enterMapDraw = useApp((s) => s.enterMapDraw);
+
+  const label = view === 'map' && !hasEntered3D ? 'Zone Y.10 Map' : presetName(presetId);
+
+  const pickPreset = (id: PresetId) => {
+    setOpen(false);
+    if (id === 'custom') {
+      enterMapDraw();
+      return;
+    }
+    setPreset(id);
+    setView('3d');
+  };
 
   return (
-    <select
-      aria-label="Plot preset"
-      title={presetShows(presetId) ?? 'Draw a plot on the 2D map'}
-      value={presetId}
-      onChange={(event) => {
-        const value = event.target.value as PresetId;
-        if (value === 'custom') {
-          setPreset('custom');
-          setView('map');
-          return;
-        }
-        setPreset(value);
-      }}
-      className={cn(
-        'sl-focus max-w-full cursor-pointer appearance-none truncate rounded-[2px] border border-hairline bg-panel px-2 text-[11px] text-ink',
-        touch ? 'min-h-[44px] text-[12px]' : 'h-[30px]',
-        className,
-      )}
-    >
-      {PRESETS.map((preset) => (
-        <option key={preset.id} value={preset.id}>
-          {preset.name}
-        </option>
-      ))}
-      <option value="custom">Draw my own…</option>
-    </select>
-  );
-}
-
-function PrintButton({ touch, full }: { touch?: boolean; full?: boolean }) {
-  return (
-    <button
-      type="button"
-      onClick={printSheet}
-      title="Print a one-page A4 feasibility sheet (choose “Save as PDF” in the dialog)"
-      className={cn(
-        'sl-focus inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-[2px] border border-hairline bg-panel px-2.5 text-[11px] text-ink transition-colors hover:bg-card/60',
-        touch ? 'min-h-[44px] text-[12px]' : 'h-[30px]',
-        full && 'w-full',
-      )}
-    >
-      <span>{full || touch ? 'Print sheet' : 'Print'}</span>
-    </button>
-  );
-}
-
-function ReferenceButton({ touch, full }: { touch?: boolean; full?: boolean }) {
-  const setReferenceOpen = useApp((s) => s.setReferenceOpen);
-  return (
-    <button
-      type="button"
-      onClick={() => setReferenceOpen(true)}
-      title="Rules and primary sources (Thai statutory text)"
-      aria-label={`Rules and sources, ${RULES.length} rules`}
-      className={cn(
-        'sl-focus inline-flex items-center justify-center gap-1 whitespace-nowrap rounded-[2px] border border-hairline bg-panel px-2.5 text-[11px] text-ink transition-colors hover:bg-card/60',
-        touch ? 'min-h-[44px] text-[12px]' : 'h-[30px]',
-        full && 'w-full',
-      )}
-    >
-      <span aria-hidden="true" className="font-medium">§</span>
-      <span>{full || touch ? 'Rules & sources' : 'Rules'}</span>
-      <span className="num text-[9px] text-ink-2">{RULES.length}</span>
-    </button>
-  );
-}
-
-/** Units and lighting: rarely changed, so they live behind one quiet ⚙. */
-function SettingsFields({ touch }: { touch?: boolean }) {
-  const unit = useApp((s) => s.settings.areaUnit);
-  const setAreaUnit = useApp((s) => s.setAreaUnit);
-  const lighting = useApp((s) => s.sun.lighting);
-  const setSun = useApp((s) => s.setSun);
-  return (
-    <>
-      <Field label="Area units">
-        <Segmented
-          value={unit}
-          options={[
-            { value: 'm2', label: 'm²' },
-            { value: 'sqwah', label: 'sq wah' },
-            { value: 'sqft', label: 'sq ft' },
-          ]}
-          onChange={setAreaUnit}
-          ariaLabel="Area unit"
-          full
-          touch={touch}
-        />
-      </Field>
-      <Field label="Lighting">
-        <Segmented
-          value={lighting}
-          options={[
-            { value: 'day', label: 'Day' },
-            { value: 'dusk', label: 'Dusk' },
-          ]}
-          onChange={(l) => setSun({ lighting: l })}
-          ariaLabel="Day or dusk lighting"
-          full
-          touch={touch}
-        />
-      </Field>
-    </>
-  );
-}
-
-function SettingsMenu() {
-  const { open, setOpen, ref } = usePopover();
-  return (
-    <div ref={ref} className="relative">
+    <div ref={ref} className="relative min-w-0">
       <button
         type="button"
         aria-expanded={open}
-        aria-label="Settings: units and lighting"
-        title="Units and lighting"
+        aria-haspopup="menu"
+        aria-label={`Site: ${label}`}
         onClick={() => setOpen(!open)}
         className={cn(
-          'sl-focus inline-flex h-[30px] w-[30px] items-center justify-center rounded-[2px] border text-[14px] leading-none transition-colors',
-          open ? 'border-ink bg-ink text-panel' : 'border-hairline bg-panel text-ink-2 hover:text-ink',
+          'sl-focus inline-flex max-w-[210px] items-center gap-1.5 rounded-[6px] px-2 text-left text-[12px] font-medium text-ink transition-colors hover:bg-paper/80',
+          touch ? 'min-h-[40px]' : 'h-[30px]',
+          open && 'bg-paper',
         )}
       >
-        <span aria-hidden="true">⚙</span>
+        <span className="truncate">{label}</span>
+        <span aria-hidden="true" className="shrink-0 text-[10px] text-ink-2">▾</span>
       </button>
+
       {open ? (
-        <div className={cn(POPOVER_CLASS, 'right-0 top-[calc(100%+6px)] grid w-[230px] gap-3')}>
-          <SettingsFields />
+        <div
+          role="menu"
+          className={cn(POPOVER_CLASS, 'left-0 top-[calc(100%+6px)] w-[236px] p-1.5')}
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              setView('map');
+            }}
+            className="sl-focus flex w-full items-center gap-2 rounded-[5px] px-2.5 py-2 text-left text-[11.5px] font-medium text-ink hover:bg-paper"
+          >
+            <span aria-hidden="true" className="text-ink-2">←</span>
+            <span>Map · Bangkok Zone Y.10</span>
+          </button>
+
+          <div className="my-1 border-t border-hairline/80" />
+
+          <div className="px-2.5 pb-1 pt-0.5 text-[9px] font-medium uppercase tracking-[0.08em] text-ink-2">
+            Example plots
+          </div>
+          {PRESETS.map((preset) => {
+            const active = hasEntered3D && presetId === preset.id && view === '3d';
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                role="menuitem"
+                onClick={() => pickPreset(preset.id)}
+                className={cn(
+                  'sl-focus flex w-full items-center justify-between gap-2 rounded-[5px] px-2.5 py-1.5 text-left text-[11.5px] transition-colors',
+                  active ? 'bg-paper font-medium text-ink' : 'text-ink-2 hover:bg-paper/70 hover:text-ink',
+                )}
+              >
+                <span className="truncate">{preset.name}</span>
+                {active ? <span aria-hidden="true" className="text-[10px] text-ink">✓</span> : null}
+              </button>
+            );
+          })}
+
+          <div className="my-1 border-t border-hairline/80" />
+
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              enterMapDraw();
+            }}
+            className="sl-focus flex w-full items-center justify-between rounded-[5px] px-2.5 py-1.5 text-left text-[11.5px] text-ink hover:bg-paper"
+          >
+            <span>Draw custom plot</span>
+            <span aria-hidden="true" className="text-[10px] text-ink-2">↗</span>
+          </button>
         </div>
       ) : null}
     </div>
   );
 }
 
-/** Mode switch: the active mode carries its colour (sage envelope, basswood designs). */
 function ModeSwitch({ full, touch }: { full?: boolean; touch?: boolean }) {
   const mode = useApp((s) => s.mode);
+  const view = useApp((s) => s.view);
   const setMode = useApp((s) => s.setMode);
-  const opts = [
-    { value: 'allowed' as const, label: "What's allowed", tone: 'border-b-pass' },
-    { value: 'concepts' as const, label: 'Concepts', tone: 'border-b-wood' },
-  ];
+  const setView = useApp((s) => s.setView);
+
+  const pickMode = (next: Mode) => {
+    setMode(next);
+    if (next !== 'laws' && view === 'map') {
+      setView('3d');
+    }
+  };
+
   return (
-    <div role="group" aria-label="Mode" className={cn('inline-flex overflow-hidden rounded-[2px] border border-ink', full && 'w-full')}>
-      {opts.map((o) => {
-        const active = mode === o.value;
+    <div
+      role="tablist"
+      aria-label="Study view"
+      className={cn(
+        'inline-flex items-center rounded-[7px] bg-paper/85 p-[2px]',
+        full && 'w-full',
+      )}
+    >
+      {MODES.map((m) => {
+        const active = mode === m.value && (view === '3d' || m.value === 'laws');
         return (
           <button
-            key={o.value}
+            key={m.value}
             type="button"
-            aria-pressed={active}
-            onClick={() => setMode(o.value)}
+            role="tab"
+            aria-selected={active}
+            onClick={() => pickMode(m.value)}
             className={cn(
-              'sl-focus whitespace-nowrap border-b-[3px] px-3.5 font-medium transition-colors first:border-r first:border-r-ink',
-              touch ? 'min-h-[44px] text-[12px]' : 'h-[30px] text-[12px]',
-              full && 'flex-1',
-              active ? cn('bg-ink text-panel', o.tone) : 'border-b-transparent bg-panel text-ink-2 hover:text-ink',
+              'sl-focus whitespace-nowrap rounded-[5px] px-3 transition-colors',
+              touch ? 'min-h-[38px] text-[11.5px]' : 'h-[28px] text-[11.5px]',
+              full && 'flex-1 px-2',
+              active
+                ? 'bg-panel font-medium text-ink shadow-[0_1px_2px_rgba(28,25,23,0.08)]'
+                : 'text-ink-2 hover:text-ink',
             )}
           >
-            {o.label}
+            <span className="hidden sm:inline">{m.label}</span>
+            <span className="sm:hidden">{m.short}</span>
           </button>
         );
       })}
@@ -200,40 +169,69 @@ export function TopBar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const buildingType = useApp((s) => s.buildingType);
   const setBuildingType = useApp((s) => s.setBuildingType);
-  const presetId = useApp((s) => s.presetId);
-  const shows = presetShows(presetId);
+  const setView = useApp((s) => s.setView);
+  const setMode = useApp((s) => s.setMode);
+  const mode = useApp((s) => s.mode);
+
+  const goHome = () => {
+    if (mode === 'laws') setMode('allowed');
+    setView('map');
+  };
 
   return (
-    <header className="pointer-events-auto relative z-30 border-b border-hairline bg-panel">
-      {/* Wide: four quiet anchors. Everything else lives on the canvas or behind ⚙. */}
-      <div className="hidden h-[52px] flex-nowrap items-center gap-x-3 px-4 lg:flex min-[1360px]:gap-x-4">
-        <Brand />
-        <PresetPicker className="w-[190px] shrink min-[1360px]:w-[230px]" />
-        <Segmented value={buildingType} options={TYPE_OPTIONS} onChange={setBuildingType} ariaLabel="Building type" />
-        <div className="ml-auto flex items-center gap-3">
+    <header className="pointer-events-auto relative z-30 border-b border-hairline/90 bg-panel/95 backdrop-blur-md">
+      {/* Desktop: slim calm 3-zone top bar (4 anchors, zero box soup) */}
+      <div className="hidden h-[48px] grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 lg:grid">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            type="button"
+            onClick={goHome}
+            title="Return to 2D Bangkok Zone Y.10 Map"
+            className="sl-focus shrink-0 rounded-[4px] px-1 py-0.5 text-[15px] font-semibold tracking-tight text-ink hover:opacity-80"
+          >
+            Sightline
+          </button>
+          <span aria-hidden="true" className="h-3.5 w-px shrink-0 bg-hairline" />
+          <SitePicker />
+        </div>
+
+        <div className="flex justify-center">
           <ModeSwitch />
-          <span aria-hidden="true" className="h-5 w-px bg-hairline" />
-          <div className="flex items-center gap-1.5">
-            <PrintButton />
-            <ReferenceButton />
-            <SettingsMenu />
-          </div>
+        </div>
+
+        <div className="flex items-center justify-end">
+          <Segmented
+            value={buildingType}
+            options={TYPE_OPTIONS}
+            onChange={setBuildingType}
+            ariaLabel="Building type"
+          />
         </div>
       </div>
 
-      {/* Phone: plot + menu, modes as a two-way segment. */}
-      <div className="px-3 pb-2 pt-2.5 lg:hidden">
+      {/* Mobile / narrow */}
+      <div className="px-3 pb-2 pt-2 lg:hidden">
         <div className="flex items-center gap-2">
-          <Brand compact />
-          <PresetPicker touch className="min-w-0 flex-1" />
+          <button
+            type="button"
+            onClick={goHome}
+            className="sl-focus shrink-0 text-[14px] font-semibold tracking-tight text-ink"
+          >
+            Sightline
+          </button>
+          <span aria-hidden="true" className="h-3.5 w-px bg-hairline" />
+          <div className="min-w-0 flex-1">
+            <SitePicker touch />
+          </div>
           <button
             type="button"
             aria-expanded={menuOpen}
-            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
-            onClick={() => setMenuOpen((open) => !open)}
-            className="sl-focus flex h-11 w-11 shrink-0 items-center justify-center rounded-[2px] border border-hairline bg-panel text-ink"
+            aria-label={menuOpen ? 'Close building type menu' : 'Choose building type'}
+            onClick={() => setMenuOpen((o) => !o)}
+            className="sl-focus inline-flex h-9 items-center gap-1 rounded-[6px] border border-hairline bg-paper/70 px-2.5 text-[11px] font-medium text-ink"
           >
-            <span aria-hidden="true" className="text-[17px] leading-none">{menuOpen ? '×' : '≡'}</span>
+            <span>{BUILDING_TYPE_LABEL[buildingType]}</span>
+            <span aria-hidden="true" className="text-[9px] text-ink-2">▾</span>
           </button>
         </div>
         <div className="mt-2">
@@ -242,16 +240,20 @@ export function TopBar() {
       </div>
 
       {menuOpen ? (
-        <div className="absolute inset-x-0 top-full z-40 border-b border-hairline bg-panel px-3 pb-3 pt-3 lg:hidden">
-          <div className="grid grid-cols-1 gap-3">
-            <Field label="Building">
-              <Segmented value={buildingType} options={TYPE_OPTIONS} onChange={setBuildingType} ariaLabel="Building type" full touch />
-            </Field>
-            <SettingsFields touch />
-            {shows ? <p className="text-[10px] leading-snug text-ink-2">{plain(shows)}</p> : null}
-            <ReferenceButton touch full />
-            <PrintButton touch full />
-          </div>
+        <div className="absolute inset-x-0 top-full z-40 border-b border-hairline bg-panel px-3 py-3 shadow-sm lg:hidden">
+          <Field label="Building type">
+            <Segmented
+              value={buildingType}
+              options={TYPE_OPTIONS}
+              onChange={(t) => {
+                setBuildingType(t);
+                setMenuOpen(false);
+              }}
+              ariaLabel="Building type"
+              full
+              touch
+            />
+          </Field>
         </div>
       ) : null}
     </header>

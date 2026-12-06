@@ -1,21 +1,60 @@
 import { createElement } from 'react';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { useApp, type AppState } from '../app/store';
 import { AppShell } from './AppShell';
 
+const ORIGINAL_INITIAL_STATE: AppState = { ...useApp.getInitialState() };
+
+function renderWithState(patch: Partial<AppState>, element = createElement(AppShell)): string {
+  Object.assign(useApp.getInitialState(), ORIGINAL_INITIAL_STATE, patch);
+  useApp.setState({ ...ORIGINAL_INITIAL_STATE, ...patch }, true);
+  return renderToStaticMarkup(element);
+}
+
 describe('AppShell', () => {
-  it('renders the full study shell over an empty viewport slot', () => {
+  afterEach(() => {
+    Object.assign(useApp.getInitialState(), ORIGINAL_INITIAL_STATE);
+    useApp.setState(ORIGINAL_INITIAL_STATE, true);
+  });
+
+  it('lands map-first by default with the slim top bar', () => {
     const html = renderToStaticMarkup(createElement(AppShell));
     expect(html).toContain('data-slot="viewport"');
     expect(html).toContain('Sightline');
-    expect(html).toContain('What&#x27;s allowed');
-    expect(html).toContain('Sukhumvit Soi 22 car park');
-    expect(html).toContain('Rules and sources');
-    expect(html).toContain('Legal envelope');
-    expect(html).toContain('Rules shaping this building');
-    expect(html).toContain('Rule waterfall');
-    expect(html).toContain('Section cut');
+    expect(html).toContain('Allowed Envelope');
+    expect(html).toContain('Concept Designs');
+    expect(html).toContain('Laws &amp; Plan');
+    expect(html).not.toContain('Print sheet');
+    expect(html).not.toContain('Dusk');
+  });
+
+  it('renders the 3D Allowed Envelope inspector and floating toolbar when in 3D view', () => {
+    const html = renderWithState({ view: '3d', mode: 'allowed', hasEntered3D: true });
+    expect(html).toContain('Allowed Envelope');
+    expect(html).toContain('Shaping rules');
+    expect(html).toContain('2:1 Section Cut');
+    expect(html).toContain('Site &amp; Roads');
+    expect(html).toContain('Orbit');
+    expect(html).toContain('Pick building');
+    expect(html).toContain('Draw plot');
     expect(html).toContain('15:00');
+  });
+
+  it('renders Concept Designs with strategy metrics and bottom concept switcher', () => {
+    const html = renderWithState({ view: '3d', mode: 'concepts', hasEntered3D: true });
+    expect(html).toContain('Selected strategy');
+    expect(html).toContain('Compliance checklist');
+    expect(html).toContain('Tune massing');
+    expect(html).toContain('Compare');
+  });
+
+  it('renders the full Laws & Plan view organized by the four Bangkok statutes', () => {
+    const html = renderWithState({ mode: 'laws', hasEntered3D: true });
+    expect(html).toContain('Bangkok Comprehensive Plan B.E. 2556');
+    expect(html).toContain('Ministerial Regulation No. 55');
+    expect(html).toContain('Ministerial Regulation No. 33 &amp; 50');
+    expect(html).toContain('BMA Building Control Ordinance B.E. 2544');
   });
 
   it('renders a supplied placeholder inside the viewport slot', () => {

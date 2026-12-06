@@ -3,23 +3,22 @@ import { useApp } from '../app/store';
 import './ui.css';
 import { TopBar } from './components/TopBar';
 import { Notices } from './components/Notices';
-import { SunChip, ViewChip } from './components/SunBar';
+import { CanvasToolbar } from './components/CanvasToolbar';
 import { BottomSheet } from './components/BottomSheet';
-import { ReferenceDrawer } from './components/ReferenceDrawer';
-import { PanelContent } from './modes/PanelContent';
-import { PrintSheet } from './PrintSheet';
 import { BuildingCard } from './components/BuildingCard';
-import { CanvasHint } from './components/CanvasHint';
+import { PanelContent } from './modes/PanelContent';
+import { CompareOverlay } from './modes/ConceptsPanel';
+import { LawsView } from './modes/LawsView';
 
 /** MapLibre is deliberately a lazy chunk; its CSS lives inside that chunk too. */
 const MapView = lazy(() => import('./map/MapView'));
 
 function MapLoading() {
   return (
-    <div className="absolute inset-0 z-[2] flex items-center justify-center bg-paper">
-      <div className="border border-dashed border-hairline px-4 py-3 text-center">
-        <div className="smallcaps text-[9px] text-ink-2">2D locator</div>
-        <div className="mt-1 text-[11px] text-ink">Loading the map…</div>
+    <div className="absolute inset-0 z-[5] flex items-center justify-center bg-paper">
+      <div className="rounded-[10px] border border-hairline bg-panel px-5 py-3.5 text-center shadow-sm">
+        <div className="text-[11px] font-medium text-ink-2">Bangkok Zone Y.10</div>
+        <div className="mt-1 text-[12px] text-ink">Loading 2D map…</div>
       </div>
     </div>
   );
@@ -29,52 +28,61 @@ export function AppShell(props: { viewport?: ReactNode }) {
   const { viewport } = props;
   const result = useApp((s) => s.result);
   const view = useApp((s) => s.view);
+  const mode = useApp((s) => s.mode);
+
+  const in3D = view === '3d' && mode !== 'laws';
 
   return (
-    <>
-    <PrintSheet />
-    <div className="sightline-app relative h-dvh w-full overflow-hidden bg-paper text-ink print:hidden">
-      {/* The 3D worker owns this slot; nothing here paints over it. */}
+    <div className="sightline-app relative h-dvh w-full overflow-hidden bg-paper text-ink">
+      {/* The 3D viewport owns the full background canvas. */}
       <div data-slot="viewport" className="absolute inset-0 z-0">
         {viewport}
       </div>
 
-      {view === 'map' ? (
+      {/* 2D Map-First Landing / Plot Selector */}
+      {view === 'map' && mode !== 'laws' ? (
         <Suspense fallback={<MapLoading />}>
           <MapView />
         </Suspense>
       ) : null}
 
-      <div className="pointer-events-none absolute inset-0 z-10 flex flex-col">
+      {/* Top-level Laws & Plan View */}
+      {mode === 'laws' ? <LawsView /> : null}
+
+      {/* Top Chrome + Floating Right Inspector */}
+      <div className="pointer-events-none absolute inset-0 z-30 flex flex-col">
         <div data-chrome="top">
           <TopBar />
           <Notices />
         </div>
-        <div className="relative flex min-h-0 flex-1">
-          <div className="pointer-events-none flex-1" />
-          <aside data-chrome="right" className="pointer-events-auto hidden w-[400px] shrink-0 flex-col border-l border-hairline bg-panel lg:flex">
-            <div className="sl-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
-              {result ? (
-                <PanelContent />
-              ) : (
-                <div className="px-4 py-6 text-[11px] text-ink-2">Solving the envelope…</div>
-              )}
-            </div>
-          </aside>
-        </div>
+
+        {in3D ? (
+          <div className="relative flex min-h-0 flex-1 justify-end p-3">
+            <aside
+              data-chrome="right"
+              className="pointer-events-auto hidden w-[316px] shrink-0 flex-col overflow-hidden rounded-[12px] border border-hairline bg-panel/96 shadow-[0_10px_32px_rgba(28,25,23,0.10)] backdrop-blur-md lg:flex"
+            >
+              <div className="sl-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain">
+                {result ? (
+                  <PanelContent />
+                ) : (
+                  <div className="px-4 py-6 text-[11.5px] text-ink-2">Solving legal envelope…</div>
+                )}
+              </div>
+            </aside>
+          </div>
+        ) : null}
       </div>
 
-      {view === 'map' ? null : (
+      {/* Floating Bottom-Center 3D Toolbar, Explicit Pick Card, Compare Overlay, Mobile Sheet */}
+      {in3D ? (
         <>
-          <SunChip />
-          <ViewChip />
+          <CanvasToolbar />
           <BuildingCard />
-          <CanvasHint />
+          <CompareOverlay />
+          <BottomSheet />
         </>
-      )}
-      <BottomSheet />
-      <ReferenceDrawer />
+      ) : null}
     </div>
-    </>
   );
 }

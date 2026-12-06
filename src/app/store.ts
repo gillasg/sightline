@@ -19,20 +19,17 @@ import { EngineBridge } from './bridge';
 import { reresolve } from './site';
 
 export type PresetId = PresetPlot['id'] | 'custom';
-export type Mode = 'allowed' | 'concepts';
+export type Mode = 'allowed' | 'concepts' | 'laws';
 export type ViewKind = '3d' | 'map';
+export type Tool3D = 'orbit' | 'pick';
 export type CameraKind = 'perspective' | 'axonometric';
 export type SheetSnap = 'peek' | 'half' | 'full';
-
-export type SunLighting = 'day' | 'dusk';
 
 export interface SunState {
   /** Bangkok local date, YYYY-MM-DD. */
   date: string;
-  /** Minutes after Bangkok midnight (UTC+7). */
+  /** Minutes after Bangkok midnight (UTC+7), 08:00–17:00. */
   minutes: number;
-  /** Study lighting preset (day = current look, dusk = restrained evening). */
-  lighting: SunLighting;
 }
 
 /** Height provenance of the context buildings currently loaded/drawn. */
@@ -70,25 +67,38 @@ export interface AppState {
   overrides: EdgeOverride[];
 
   mode: Mode;
+  /** Last 3D study tab so "← Back to 3D" from Laws & Plan restores it. */
+  prevMode: 'allowed' | 'concepts';
   view: ViewKind;
+  /** True once the user has entered the 3D study view (controls map return link & URL sync). */
+  hasEntered3D: boolean;
+  /** Explicit 3D interaction mode: Orbit (safe default) or Pick building. */
+  tool: Tool3D;
+  /** True when entering 2D map straight into custom polygon draw mode. */
+  mapStartDraw: boolean;
   camera: CameraKind;
-  /** One-shot camera preset request from the canvas view chip (seq bumps on every click). */
+  /** One-shot camera preset request from the canvas toolbar (seq bumps on every click). */
   viewRequest: { kind: 'iso' | 'street' | 'top'; seq: number } | null;
   sheet: SheetSnap;
-  /** Which envelope the 3D view shows in "What's allowed". */
+  /** Which envelope the 3D view shows in "Allowed Envelope". */
   regimeView: Regime | 'winner';
   selectedConcept: ConceptKind | null;
   /** The user picked the concept on this plot/type; otherwise the flagship is auto-selected. */
   conceptPicked: boolean;
   /** Rule tapped in the list/waterfall → its cutaway is highlighted. */
   focusRule: RuleId | null;
-  referenceOpen: boolean;
+  /** Deep-link target in Laws & Plan (scrolled & briefly highlighted). */
+  lawTarget: { ruleId: RuleId; seq: number } | null;
+  /** Whether the 2:1 Section Cut accordion is open (shows 3D section cut plane/marks). */
+  sectionOpen: boolean;
+  /** Whether the side-by-side Concept Compare overlay is open. */
+  compareOpen: boolean;
   sun: SunState;
   /** Section cut position across the frontage, 0..1. */
   sectionCut: number;
-  /** Concepts panel layout. */
+  /** Concepts panel layout (kept for compatibility with compare overlay). */
   conceptView: 'cards' | 'compare';
-  /** Height provenance of the context buildings loaded/drawn (for the sun bar note). */
+  /** Height provenance of the context buildings loaded/drawn. */
   contextHeights: ContextHeightCounts;
 
   rev: number;
@@ -106,7 +116,7 @@ export interface AppState {
   /** Live tuner on the selected concept: requested parameters (null = as generated) and the checked result. */
   tune: TuneParams | null;
   tuned: TunedState | null;
-  /** Rule row under the pointer / keyboard focus in "What's allowed" (3D spotlight). */
+  /** Rule row under the pointer / keyboard focus in "Allowed Envelope" (3D spotlight). */
   hoverRule: RuleId | null;
   buildingPick: BuildingPick | null;
 
@@ -120,14 +130,20 @@ export interface AppState {
   clearOverride(edgeIndex: number): void;
   setAreaUnit(u: AreaUnit): void;
   setMode(m: Mode): void;
+  openLaw(ruleId: RuleId): void;
+  closeLaws(): void;
   setView(v: ViewKind): void;
+  setTool(t: Tool3D): void;
+  enterMapDraw(): void;
+  clearMapStartDraw(): void;
   setCamera(c: CameraKind): void;
   requestView(kind: 'iso' | 'street' | 'top'): void;
   setSheet(s: SheetSnap): void;
   setRegimeView(r: Regime | 'winner'): void;
   selectConcept(c: ConceptKind | null): void;
   setFocusRule(r: RuleId | null): void;
-  setReferenceOpen(o: boolean): void;
+  setSectionOpen(o: boolean): void;
+  setCompareOpen(o: boolean): void;
   setSun(s: Partial<SunState>): void;
   setSectionCut(c: number): void;
   setConceptView(v: 'cards' | 'compare'): void;
@@ -155,7 +171,7 @@ function engineInput(st: AppState): EngineInput {
 
 function bangkokToday(): SunState {
   const now = new Date(Date.now() + 7 * 3600 * 1000);
-  return { date: now.toISOString().slice(0, 10), minutes: 15 * 60, lighting: 'day' };
+  return { date: now.toISOString().slice(0, 10), minutes: 15 * 60 };
 }
 
 function fixtureFor(id: PresetId, t: BuildingType): LazyFixtureId | null {
@@ -230,7 +246,11 @@ export const useApp = create<AppState>((set, get) => {
     settings: defaultSettings('condo'),
     overrides: [],
     mode: 'allowed',
-    view: '3d',
+    prevMode: 'allowed',
+    view: 'map',
+    hasEntered3D: false,
+    tool: 'orbit',
+    mapStartDraw: false,
     camera: 'perspective',
     viewRequest: null,
     sheet: 'peek',
@@ -238,11 +258,13 @@ export const useApp = create<AppState>((set, get) => {
     selectedConcept: initial.result.concepts ? flagship(initial.result.concepts, initial.checks) : firstOk(initial.result),
     conceptPicked: false,
     focusRule: null,
+    lawTarget: null,
+    sectionOpen: false,
+    compareOpen: false,
     tune: null,
     tuned: null,
     hoverRule: null,
     buildingPick: null,
-    referenceOpen: false,
     sun: bangkokToday(),
     sectionCut: 0.5,
     conceptView: 'cards',
@@ -265,14 +287,31 @@ export const useApp = create<AppState>((set, get) => {
       b.solve(engineInput(st));
     },
     setPreset(id) {
-      set({ presetId: id, overrides: [], focusRule: null, conceptPicked: false });
+      const st = get();
+      const nextMode = st.mode === 'laws' ? st.prevMode : st.mode;
+      set({
+        presetId: id,
+        overrides: [],
+        focusRule: null,
+        conceptPicked: false,
+        buildingPick: null,
+        tool: 'orbit',
+        ...(id !== 'custom' ? { view: '3d' as const, hasEntered3D: true, mode: nextMode } : {}),
+      });
       showPreset(id, get().buildingType);
     },
-    setPlot(plot) {
+    setPlot(plot, opts) {
       const data = get().siteData;
       // baked resolver once the pack is in; nearby-road matcher until then
       const site = data ? resolveSite(plot, data, get().site) : reresolve(plot, get().site, get().roads);
-      bump({ plot, site, presetId: 'custom', flash: null, conceptPicked: false });
+      bump({
+        plot,
+        site,
+        presetId: 'custom',
+        flash: null,
+        conceptPicked: false,
+        ...(opts?.commit ? { tool: 'orbit' as const } : {}),
+      });
     },
     setSiteData(d) {
       set({ siteData: d, roads: d.roads });
@@ -304,10 +343,69 @@ export const useApp = create<AppState>((set, get) => {
       set({ settings: { ...get().settings, areaUnit: u } });
     },
     setMode(m) {
-      set({ mode: m, hoverRule: null, buildingPick: null });
+      const st = get();
+      if (m === 'laws') {
+        set({
+          mode: 'laws',
+          prevMode: st.mode === 'laws' ? st.prevMode : st.mode,
+          hoverRule: null,
+          buildingPick: null,
+          compareOpen: false,
+        });
+        return;
+      }
+      set({
+        mode: m,
+        prevMode: m,
+        view: '3d',
+        hasEntered3D: true,
+        hoverRule: null,
+        buildingPick: null,
+        compareOpen: false,
+      });
+    },
+    openLaw(ruleId) {
+      const st = get();
+      set({
+        mode: 'laws',
+        prevMode: st.mode === 'laws' ? st.prevMode : st.mode,
+        hoverRule: null,
+        buildingPick: null,
+        compareOpen: false,
+        lawTarget: { ruleId, seq: (st.lawTarget?.seq ?? 0) + 1 },
+      });
+    },
+    closeLaws() {
+      const st = get();
+      set({
+        mode: st.prevMode,
+        view: '3d',
+        hasEntered3D: true,
+        lawTarget: null,
+      });
     },
     setView(v) {
-      set({ view: v });
+      set({
+        view: v,
+        buildingPick: null,
+        hoverRule: null,
+        ...(v === '3d' ? { hasEntered3D: true, mapStartDraw: false } : {}),
+      });
+    },
+    setTool(t) {
+      set({ tool: t, ...(t === 'orbit' ? { buildingPick: null } : {}) });
+    },
+    enterMapDraw() {
+      set({
+        view: 'map',
+        mapStartDraw: true,
+        buildingPick: null,
+        hoverRule: null,
+        compareOpen: false,
+      });
+    },
+    clearMapStartDraw() {
+      set({ mapStartDraw: false });
     },
     requestView(kind) {
       set({ viewRequest: { kind, seq: (get().viewRequest?.seq ?? 0) + 1 } });
@@ -347,17 +445,22 @@ export const useApp = create<AppState>((set, get) => {
     setFocusRule(r) {
       set({ focusRule: r });
     },
-    setReferenceOpen(o) {
-      set({ referenceOpen: o });
+    setSectionOpen(o) {
+      set({ sectionOpen: o });
+    },
+    setCompareOpen(o) {
+      set({ compareOpen: o, conceptView: o ? 'compare' : 'cards' });
     },
     setSectionCut(c) {
       set({ sectionCut: Math.min(1, Math.max(0, c)) });
     },
     setConceptView(v) {
-      set({ conceptView: v });
+      set({ conceptView: v, compareOpen: v === 'compare' });
     },
     setSun(s) {
-      set({ sun: { ...get().sun, ...s } });
+      const prev = get().sun;
+      const nextMin = s.minutes !== undefined ? Math.min(17 * 60, Math.max(8 * 60, s.minutes)) : prev.minutes;
+      set({ sun: { date: s.date ?? prev.date, minutes: nextMin } });
     },
     setContextHeights(h) {
       set({ contextHeights: h });

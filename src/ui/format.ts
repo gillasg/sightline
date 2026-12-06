@@ -86,9 +86,9 @@ export function bangkokDate(date: string, minutes: number): Date {
   return new Date(Date.UTC(y, m - 1, d, 0, 0) + (minutes - 7 * 60) * 60_000);
 }
 
-/** Seconds of daylight are not needed; the bar is a study control. */
-export const SUN_MIN_MINUTES = 6 * 60;
-export const SUN_MAX_MINUTES = 19 * 60;
+/** Daylight study window: 08:00 to 17:00 Bangkok time. */
+export const SUN_MIN_MINUTES = 8 * 60;
+export const SUN_MAX_MINUTES = 17 * 60;
 
 const CHECK_UNIT: Record<CheckRow['unit'], string> = {
   m2: '',
