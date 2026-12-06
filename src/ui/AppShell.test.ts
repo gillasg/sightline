@@ -10,10 +10,12 @@ describe('AppShell', () => {
     expect(html).toContain('Sightline');
     expect(html).toContain('What&#x27;s allowed');
     expect(html).toContain('Sukhumvit Soi 22 car park');
-    expect(html).toContain('Rules &amp; sources');
+    expect(html).toContain('Rules and sources');
+    expect(html).toContain('Legal envelope');
+    expect(html).toContain('Rules shaping this envelope');
     expect(html).toContain('Rule waterfall');
-    expect(html).toContain('Regime comparison');
-    expect(html).toContain('Sun · Bangkok');
+    expect(html).toContain('Section cut');
+    expect(html).toContain('15:00');
   });
 
   it('renders a supplied placeholder inside the viewport slot', () => {

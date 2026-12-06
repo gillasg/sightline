@@ -8,7 +8,7 @@
 import type { BuildingType, Use } from '../contracts/engine';
 
 // ---------------------------------------------------------------------------
-// Regime thresholds (BMA Ord. 2544 ข้อ 5 definitions; MR 33)
+// Regime thresholds (BMA Ord. 2544 §5 definitions; MR 33)
 // ---------------------------------------------------------------------------
 /** High-rise: height ≥ 23 m (ground to roof deck). Ordinary regime is strictly < 23 m. */
 export const HIGHRISE_HEIGHT_M = 23;
@@ -26,33 +26,33 @@ export function isHighriseOrVeryLarge(heightM: number, gfa: number): boolean {
 // MR 33 (as amended by MR 50 / MR 69)
 // ---------------------------------------------------------------------------
 export const MR33 = {
-  /** ข้อ 2: frontage ≥ 12 m on a public road with ROW ≥ 10 m (≥ 18 m if GFA > 30,000 m²). */
+  /** §2: frontage ≥ 12 m on a public road with ROW ≥ 10 m (≥ 18 m if GFA > 30,000 m²). */
   accessFrontageM: 12,
   accessRowM: 10,
   accessRowLargeM: 18,
   accessLargeGfaM2: 30000,
-  /** ข้อ 3: clear road ≥ 6 m around the building. */
+  /** §3: clear road ≥ 6 m around the building. */
   fireRoadM: 6,
-  /** ข้อ 4: outermost extent ≥ 6 m from neighbours' land and public road, above or below ground. */
+  /** §4: outermost extent ≥ 6 m from neighbours' land and public road, above or below ground. */
   clearanceM: 6,
-  /** ข้อ 6: residential high-rise / very large: open space ≥ 30% of plot. */
+  /** §6: residential high-rise / very large: open space ≥ 30% of plot. */
   residentialOpenSpacePct: 30,
-  /** ข้อ 29: roof deck clear square ≥ 10 × 10 m. */
+  /** §29: roof deck clear square ≥ 10 × 10 m. */
   roofDeckM: 10,
-  /** ข้อ 29/1: fire truck 3 × 10 m; ambulance 2.4 × 7 m, headroom 2.85 m, ≤ 60 m walk. */
+  /** §29/1: fire truck 3 × 10 m; ambulance 2.4 × 7 m, headroom 2.85 m, ≤ 60 m walk. */
   fireTruckPad: [3, 10] as const,
   ambulancePad: [2.4, 7] as const,
   ambulanceHeadroomM: 2.85,
   ambulanceWalkM: 60,
 } as const;
 
-/** Road-access requirement for a high-rise / very large building (MR 33 ข้อ 2). */
+/** Road-access requirement for a high-rise / very large building (MR 33 §2). */
 export function highriseAccessRowM(gfa: number): number {
   return gfa > MR33.accessLargeGfaM2 ? MR33.accessRowLargeM : MR33.accessRowM;
 }
 
 // ---------------------------------------------------------------------------
-// Road setback (BMA Ord. 2544 ข้อ 50 = MR 55 ข้อ 41)
+// Road setback (BMA Ord. 2544 §50 = MR 55 §41)
 // ---------------------------------------------------------------------------
 export interface RoadSetback {
   /** What the distance is measured from. */
@@ -75,7 +75,7 @@ export function roadSetback(rowWidth: number): RoadSetback {
 }
 
 // ---------------------------------------------------------------------------
-// Neighbour distances (Ord. 54–55; MR 55 ข้อ 50)
+// Neighbour distances (Ord. 54–55; MR 55 §50)
 // ---------------------------------------------------------------------------
 /** Wall with openings to boundary: 2 m up to 9 m height, 3 m above 9 m (Ord. 54). */
 export function openingInsetM(zTop: number): number {
@@ -93,7 +93,7 @@ export function sideRearInsetM(zTop: number, buildingHeightM: number): number {
   return Math.max(openingInsetM(zTop), clearSpaceM(buildingHeightM));
 }
 
-/** MR 55 ข้อ 48: spacing between two buildings < 23 m on the same plot, both walls with openings. */
+/** MR 55 §48: spacing between two buildings < 23 m on the same plot, both walls with openings. */
 export function buildingSpacingM(h1: number, h2: number): number {
   const lo = Math.min(h1, h2);
   const hi = Math.max(h1, h2);
@@ -109,16 +109,16 @@ export function buildingSpacingM(h1: number, h2: number): number {
 export const HIGHRISE_SPACING_M = 6;
 
 // ---------------------------------------------------------------------------
-// Height plane (Ord. 49 / MR 55 ข้อ 44): height ≤ 2 × distance to far side of road
+// Height plane (Ord. 49 / MR 55 §44): height ≤ 2 × distance to far side of road
 // ---------------------------------------------------------------------------
 export const HEIGHT_PLANE_RATIO = 2;
-/** MR 55 ข้อ 45–46: on a corner the frontage along the narrower road is ≤ 60 m. */
+/** MR 55 §45–46: on a corner the frontage along the narrower road is ≤ 60 m. */
 export const CORNER_NARROW_FRONTAGE_MAX_M = 60;
-/** MR 55 ข้อ 45: two roads ≤ 60 m apart → use the wider road. */
+/** MR 55 §45: two roads ≤ 60 m apart → use the wider road. */
 export const TWO_ROADS_MAX_GAP_M = 60;
 
 // ---------------------------------------------------------------------------
-// Open space (Ord. 52; MR 55 ข้อ 33; MR 33 ข้อ 6) and zoning OSR (ข้อ 17)
+// Open space (Ord. 52; MR 55 §33; MR 33 §6) and zoning OSR (§17)
 // ---------------------------------------------------------------------------
 export function isResidential(t: BuildingType): boolean {
   return t === 'condo';
@@ -129,7 +129,7 @@ export function bcOpenSpacePct(t: BuildingType): number {
 }
 /**
  * Required open space, m² = max(OSR × total floor area, building-control % × plot,
- * MR 55 ข้อ 33 % × largest floor plate).
+ * MR 55 §33 % × largest floor plate).
  */
 export function requiredOpenSpaceM2(
   t: BuildingType,
@@ -151,11 +151,11 @@ export function needsRearWalkway(t: BuildingType): boolean {
 export const REAR_WALKWAY_M = 2;
 
 // ---------------------------------------------------------------------------
-// FAR bonus: rainwater retention (Plan ข้อ 55), total cap 20% (ข้อ 57)
+// FAR bonus: rainwater retention (Plan §55), total cap 20% (§57)
 // ---------------------------------------------------------------------------
 export const BONUS_CAP_PCT = 20;
 /**
- * ข้อ 55: ≥ 1 m³ per 50 m² of land → +5%; more retention → proportionally more, ≤ 20%.
+ * §55: ≥ 1 m³ per 50 m² of land → +5%; more retention → proportionally more, ≤ 20%.
  * Tank volume needed for a bonus of b% = (b / 5) × plot / 50.
  */
 export function rainTankM3(bonusPct: number, plotM2: number): number {
@@ -170,7 +170,7 @@ export function farCapM2(plotM2: number, far: number, bonusPct: number) {
 }
 
 // ---------------------------------------------------------------------------
-// Floor-to-floor minimums (MR 55 ข้อ 22)
+// Floor-to-floor minimums (MR 55 §22)
 // ---------------------------------------------------------------------------
 export const MIN_FLOOR_M: Record<Use, number> = {
   residential: 2.6,
@@ -185,7 +185,7 @@ export const SHOPHOUSE_GROUND_MIN_M = 3.5;
 export const SHOPHOUSE_UPPER_MIN_M = 3.0;
 
 // ---------------------------------------------------------------------------
-// Parking (Ord. 2544 ข้อ 83–85 vs MR 7 ข้อ 3(1)); larger wins
+// Parking (Ord. 2544 §83–85 vs MR 7 §3(1)); larger wins
 // ---------------------------------------------------------------------------
 export interface ParkingDemandInput {
   type: BuildingType;
@@ -267,7 +267,7 @@ export function shophouseParking(units: number, unitAreas: number[], gfa: number
   const large = isLargeBuilding(gfa, heightM) ? Math.ceil(gfa / 120) : 0;
   return Math.max(byUse, large);
 }
-/** MR 7 ข้อ 3(1) restaurant: ≤ 750 m² → 1/15 m²; excess → 1/30 m². */
+/** MR 7 §3(1) restaurant: ≤ 750 m² → 1/15 m²; excess → 1/30 m². */
 export function restaurantParkingMr7(tableM2: number): number {
   if (tableM2 <= 0) return 0;
   return Math.ceil(Math.min(tableM2, 750) / 15) + Math.ceil(Math.max(0, tableM2 - 750) / 30);
@@ -277,7 +277,7 @@ export function restaurantParkingOrd(tableM2: number): number {
   if (tableM2 < 150) return 0;
   return 10 + Math.ceil((tableM2 - 150) / 20);
 }
-/** Accessible bays within the total (MR 2548 as amended 2564, ข้อ 12). */
+/** Accessible bays within the total (MR 2548 as amended 2564, §12). */
 export function accessibleBays(total: number): number {
   if (total <= 0) return 0;
   if (total <= 25) return 1;
@@ -311,7 +311,7 @@ export const SHOPHOUSE = {
 } as const;
 
 // ---------------------------------------------------------------------------
-// Zoning use tests (Plan ข้อ 17 + ข้อ 36), station distance (ข้อ 37)
+// Zoning use tests (Plan §17 + §36), station distance (§37)
 // ---------------------------------------------------------------------------
 export const STATION_RADIUS_M = 500;
 export interface UseTest {
@@ -324,8 +324,8 @@ export interface UseTest {
   text: string;
 }
 /**
- * ข้อ 17 tests for Y.10. `size` = business floor area (m²) or rooms (hotel).
- * `rowM` = ROW of the qualifying road; `frontageM` = plot side on it (ข้อ 36);
+ * §17 tests for Y.10. `size` = business floor area (m²) or rooms (hotel).
+ * `rowM` = ROW of the qualifying road; `frontageM` = plot side on it (§36);
  * `stationM` = distance to the nearest station point.
  */
 export function useTest(
@@ -339,26 +339,26 @@ export function useTest(
   const roadOk = (cls: number) => rowM >= cls && frontageM >= Math.max(12, cls);
   switch (t) {
     case 'condo':
-      return { ok: true, needRowM: null, cap: null, capUnit: null, text: 'Condo: no size cap in Y.10 (ข้อ 17)' };
+      return { ok: true, needRowM: null, cap: null, capUnit: null, text: 'Condo: no size cap in Y.10 (§17)' };
     case 'hotel': {
       if (size <= 80) return { ok: true, needRowM: null, cap: 80, capUnit: 'rooms', text: 'Hotel ≤ 80 rooms: allowed' };
       const ok = roadOk(12) || nearStation;
-      return { ok, needRowM: 12, cap: ok ? null : 80, capUnit: 'rooms', text: ok ? 'Hotel > 80 rooms: road ≥ 12 m or ≤ 500 m to station — met' : 'Hotel > 80 rooms needs road ≥ 12 m or ≤ 500 m to a station (ข้อ 17(8))' };
+      return { ok, needRowM: 12, cap: ok ? null : 80, capUnit: 'rooms', text: ok ? 'Hotel > 80 rooms: road ≥ 12 m or ≤ 500 m to station — met' : 'Hotel > 80 rooms needs road ≥ 12 m or ≤ 500 m to a station (§17(8))' };
     }
     case 'office': {
       if (size <= 10000) return { ok: true, needRowM: null, cap: 10000, capUnit: 'm2', text: 'Office ≤ 10,000 m²: allowed' };
       const ok = roadOk(12) || nearStation;
-      return { ok, needRowM: 12, cap: ok ? null : 10000, capUnit: 'm2', text: ok ? 'Office > 10,000 m²: road ≥ 12 m or station — met' : 'Office > 10,000 m² needs road ≥ 12 m or ≤ 500 m to a station (ข้อ 17(10))' };
+      return { ok, needRowM: 12, cap: ok ? null : 10000, capUnit: 'm2', text: ok ? 'Office > 10,000 m²: road ≥ 12 m or station — met' : 'Office > 10,000 m² needs road ≥ 12 m or ≤ 500 m to a station (§17(10))' };
     }
     case 'retail': {
       if (size <= 5000) return { ok: true, needRowM: null, cap: 5000, capUnit: 'm2', text: 'Commercial ≤ 5,000 m²: allowed' };
       if (size <= 10000) {
         const ok = roadOk(12) || nearStation;
-        return { ok, needRowM: 12, cap: ok ? 10000 : 5000, capUnit: 'm2', text: ok ? 'Commercial 5,000–10,000 m²: road ≥ 12 m or station — met' : 'Commercial > 5,000 m² needs road ≥ 12 m or ≤ 500 m to a station (ข้อ 17(9))' };
+        return { ok, needRowM: 12, cap: ok ? 10000 : 5000, capUnit: 'm2', text: ok ? 'Commercial 5,000–10,000 m²: road ≥ 12 m or station — met' : 'Commercial > 5,000 m² needs road ≥ 12 m or ≤ 500 m to a station (§17(9))' };
       }
       const ok = roadOk(16) || nearStation;
       const cap = ok ? null : roadOk(12) ? 10000 : 5000;
-      return { ok, needRowM: 16, cap, capUnit: 'm2', text: ok ? 'Commercial > 10,000 m²: road ≥ 16 m or station — met' : 'Commercial > 10,000 m² needs road ≥ 16 m or ≤ 500 m to a station (ข้อ 17(9))' };
+      return { ok, needRowM: 16, cap, capUnit: 'm2', text: ok ? 'Commercial > 10,000 m²: road ≥ 16 m or station — met' : 'Commercial > 10,000 m² needs road ≥ 16 m or ≤ 500 m to a station (§17(9))' };
     }
   }
 }

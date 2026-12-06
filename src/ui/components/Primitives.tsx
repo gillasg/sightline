@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { cn } from '../cn';
 
 export function Field({
@@ -164,5 +164,66 @@ export function MoreDetails({ children, label = 'More details', className }: { c
       </summary>
       <div className="mt-2 space-y-5">{children}</div>
     </details>
+  );
+}
+
+/** Open/close state for a floating popover: closes on outside pointer-down and Escape. */
+export function usePopover<T extends HTMLElement = HTMLDivElement>() {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<T | null>(null);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+  return { open, setOpen, ref };
+}
+
+/** Floating paper chip on the canvas (sun, view): hairline, warm paper, tabular numbers. */
+export const CHIP_CLASS =
+  'sl-focus inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full border border-hairline bg-panel/95 px-3 text-[11px] text-ink shadow-[0_1px_2px_rgba(31,29,26,0.08)] hover:bg-panel lg:min-h-[32px]';
+
+/** Popover card that floats above a canvas chip. */
+export const POPOVER_CLASS =
+  'absolute z-40 rounded-[3px] border border-hairline bg-panel p-3 text-ink shadow-[0_6px_24px_rgba(31,29,26,0.12)]';
+
+/**
+ * Mode header: the one block that says which mode you are in. Sage = the legal
+ * envelope (what the law allows), basswood = the designs that fit inside it.
+ */
+export function ModeHeader({
+  tone,
+  kicker,
+  right,
+  children,
+}: {
+  tone: 'pass' | 'wood';
+  kicker: string;
+  right?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section
+      className={cn(
+        'rounded-[2px] border border-l-[3px] px-3 py-2.5',
+        tone === 'pass' ? 'border-pass/30 border-l-pass bg-pass-tint/35' : 'border-wood/30 border-l-wood bg-wood-tint/60',
+      )}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <span className={cn('smallcaps text-[10px] font-medium tracking-[0.1em]', tone === 'pass' ? 'text-pass' : 'text-wood')}>{kicker}</span>
+        {right ? <div className="min-w-0 truncate text-right text-[10px] text-ink-2">{right}</div> : null}
+      </div>
+      <div className="mt-1.5">{children}</div>
+    </section>
   );
 }

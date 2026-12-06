@@ -459,7 +459,7 @@ function buildWaterfall(
 
 export function accessCheck(ctx: EnvelopeContext, farTotal: number): { allowed: boolean; reason?: string } {
   const need = highriseAccessRowM(farTotal);
-  if (!ctx.roadEdges.length) return { allowed: false, reason: 'No public road frontage: high-rise not allowed (MR 33 ข้อ 2)' };
+  if (!ctx.roadEdges.length) return { allowed: false, reason: 'No public road frontage: high-rise not allowed (MR 33 §2)' };
   // Frontage per road = total length of plot edges on that road (curved frontages are many short edges).
   const byRoad = new Map<string, { road: Road; len: number }>();
   for (const e of ctx.roadEdges) {
@@ -475,7 +475,7 @@ export function accessCheck(ctx: EnvelopeContext, farTotal: number): { allowed: 
     else if (road.continuity10m === 'no') why ||= `${road.name} does not stay ≥ 10 m to the next road`;
     else return { allowed: true };
   }
-  return { allowed: false, reason: `High-rise not allowed: ${why} (MR 33 ข้อ 2)` };
+  return { allowed: false, reason: `High-rise not allowed: ${why} (MR 33 §2)` };
 }
 
 /** Frontage length per road id (sum of tagged edges). */
@@ -517,7 +517,7 @@ export function cutaways(ctx: EnvelopeContext, regime: Regime, tops: number[], H
     out.push({ ruleId: 'side-rear', label: 'Side / rear 2–3 m · Ord. 54–55', bands, costM2: cost });
   } else {
     const cut = clean(intersect(ctx.plot, offsetInsetAll(ctx)));
-    out.push({ ruleId: 'highrise-clearance', label: '6 m clearance · MR 33 ข้อ 4', bands: [band(cut, -6, zTop)], costM2: areaM2(cut) * tops.length });
+    out.push({ ruleId: 'highrise-clearance', label: '6 m fire clearance · MR 33 §4', bands: [band(cut, -6, zTop)], costM2: areaM2(cut) * tops.length });
   }
   const hpBands = [];
   let hpCost = 0;

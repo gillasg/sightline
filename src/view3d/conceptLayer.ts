@@ -236,7 +236,8 @@ export class ConceptLayer {
         this.group.add(mesh);
         this.pinLabels.push({
           ruleId: row.ruleId,
-          text: `✗ ${row.text}`,
+          // plain English on the canvas: Thai clause marks become §; full Thai text lives in § Rules
+          text: `✗ ${row.text.replace(/ข้อ\s*/g, '§')}`,
           position: new THREE.Vector3(wx - focus.x, wz + 2.3, -(wy - focus.y)),
         });
       }

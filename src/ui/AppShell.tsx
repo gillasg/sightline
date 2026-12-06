@@ -3,7 +3,7 @@ import { useApp } from '../app/store';
 import './ui.css';
 import { TopBar } from './components/TopBar';
 import { Notices } from './components/Notices';
-import { SunBar } from './components/SunBar';
+import { SunChip, ViewChip } from './components/SunBar';
 import { BottomSheet } from './components/BottomSheet';
 import { ReferenceDrawer } from './components/ReferenceDrawer';
 import { PanelContent } from './modes/PanelContent';
@@ -62,7 +62,12 @@ export function AppShell(props: { viewport?: ReactNode }) {
         </div>
       </div>
 
-      {view === 'map' ? null : <SunBar />}
+      {view === 'map' ? null : (
+        <>
+          <SunChip />
+          <ViewChip />
+        </>
+      )}
       <BottomSheet />
       <ReferenceDrawer />
     </div>

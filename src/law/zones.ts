@@ -11,7 +11,7 @@ export interface ZoneRule {
   /** Thai code as gazetted. */
   codeTh: 'ย.10';
   colour: 'brown';
-  clause: 'ข้อ 17';
+  clause: '§17';
   far: 8;
   /** Open space ratio: ≥ 4% of total floor area. */
   osrPct: 4;
@@ -23,7 +23,7 @@ export const Y10: ZoneRule = {
   code: 'Y10',
   codeTh: 'ย.10',
   colour: 'brown',
-  clause: 'ข้อ 17',
+  clause: '§17',
   far: 8,
   osrPct: 4,
   permeablePct: 50,
@@ -35,7 +35,7 @@ export const PLAN_STATUS =
 export const PLAN_CITATION =
   'Ministerial Regulation enforcing the Bangkok Comprehensive Plan B.E. 2556, Royal Gazette vol. 130 part 41 ก, 16 May 2013.';
 
-/** The 13 official Y.10 sub-zones (CPUD land-use plan layer, 2556). All share ข้อ 17.
+/** The 13 official Y.10 sub-zones (CPUD land-use plan layer, 2556). All share §17.
  *  `area` is filled only where research/09 verified the location; blank otherwise. */
 export const Y10_SUBZONES: { id: ZoneId; th: string; area: string }[] = [
   { id: 'Y10-1', th: 'ย.10-1', area: '' },

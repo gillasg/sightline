@@ -11,7 +11,7 @@ export const COLORS = {
   ink: 0x1f1d1a,
   ink2: 0x5e5a53,
   hairline: 0xd9d2c5,
-  fail: 0xb03a2e, // brick: statutory constraint geometry and loss only
+  fail: 0xb23a2b, // brick: statutory constraint geometry and loss only
   failTint: 0xe9cfc8,
   pass: 0x5e7a55,
   passTint: 0xd5dfcc,

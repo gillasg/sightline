@@ -56,10 +56,14 @@ export function BottomSheet() {
 
   const okConcepts = result?.concepts?.filter((c) => c.status === 'ok').length ?? 0;
   const allConcepts = result?.concepts?.length ?? 0;
+  const env = result ? result.envelopes[result.winner] : null;
+  void allConcepts;
   const summary =
     mode === 'allowed'
-      ? `${result ? formatArea(result.plotAreaM2, unit) : '—'} · ${result?.rules.length ?? 0} rules`
-      : `${okConcepts}/${allConcepts} fitted · tap a card`;
+      ? env
+        ? `${formatArea(env.maxGfaPractical, unit)} allowed · ${result!.winner === 'highrise' ? 'high-rise' : 'low-rise'}`
+        : '—'
+      : `${okConcepts} ${okConcepts === 1 ? 'building fits' : 'buildings fit'} · tap one`;
 
   return (
     <section

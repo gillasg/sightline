@@ -63,7 +63,7 @@ export const PRESETS: PresetPlot[] = [
   {
     id: 'corner-l',
     name: 'L-shaped corner plot — Soi 22 × Soi Sai Nam Thip 2',
-    shows: "Two frontages; by default each edge's height plane is measured from its own road (Ord. 49); the wider-road reading (MR 55 ข้อ 45–46) is a switch.",
+    shows: "Two frontages; by default each edge's height plane is measured from its own road (Ord. 49); the wider-road reading (MR 55 §45–46) is a switch.",
     plot: CORNER,
     focus: ringCentroid(CORNER),
     hypothetical: true,
@@ -72,7 +72,7 @@ export const PRESETS: PresetPlot[] = [
     id: 'soi26',
     name: 'Sukhumvit Soi 26 widening plot',
     shows:
-      'Planned widening ข54 (11.4 → 16 m): setbacks and height plane measured from the planned ROW line.',
+      'Planned widening (11.4 → 16 m): setbacks and height plane measured from the planned ROW line.',
     plot: SOI26,
     focus: ringCentroid(SOI26),
     hypothetical: true,

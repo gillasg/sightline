@@ -252,3 +252,26 @@ export function shortConceptName(name: string): string {
     .replace(/\s+/g, ' ')
     .trim();
 }
+
+const THAI_DIGITS = '๐๑๒๓๔๕๖๗๘๙';
+/**
+ * Plain-English display of engine / checker text: Thai clause marks become §
+ * and Thai numerals become Arabic. Full Thai statutory text stays in the
+ * Rules drawer and on the print sheet.
+ */
+export function plain(text: string): string {
+  return text
+    .replace(/ข้อ\s*/g, '§')
+    .replace(/[๐-๙]/g, (d) => String(THAI_DIGITS.indexOf(d)));
+}
+
+/** "Sukhumvit Soi 22 (Soi Sai Nam Thip)" → "Soi 22" for tight headers. */
+export function shortRoad(label: string): string {
+  return label.replace(/\s*\(.*\)\s*$/, '').replace(/^Sukhumvit\s+/i, '').trim();
+}
+
+/** "Y10-7" → "Y.10-7". */
+export function zoneDisplay(id: string | null | undefined): string {
+  if (!id) return 'Y.10';
+  return id.replace(/^Y\.?10/, 'Y.10');
+}

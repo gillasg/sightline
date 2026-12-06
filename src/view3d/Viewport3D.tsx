@@ -34,6 +34,8 @@ export interface Viewport3DProps {
   stations?: StationPin[];
   /** Plot centre for the 500 m transit ring. */
   transitCentre?: Vec2 | null;
+  /** Camera preset request; applied whenever seq changes. */
+  viewRequest?: { kind: 'iso' | 'street' | 'top'; seq: number } | null;
   onPlotChange(ring: Ring, o: { commit: boolean }): void;
   onRefuse(msg: string): void;
   onPinClick?(ruleId: RuleId): void;
@@ -48,16 +50,11 @@ const NO_CHECKS: CheckResult[] = [];
 const NO_EDGES: number[] = [];
 const NO_WATER: Polygon[] = [];
 const NO_STATIONS: StationPin[] = [];
-const PRESETS = [
-  { id: 'iso', label: 'Iso', title: 'Three-quarter view' },
-  { id: 'street', label: 'Street', title: 'Eye level from across the road' },
-  { id: 'top', label: 'Top', title: 'Plan view' },
-] as const;
+
 
 export function Viewport3D(props: Viewport3DProps): JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<Viewer | null>(null);
-  const pillRef = useRef<HTMLDivElement | null>(null);
   const optsRef = useRef<ViewerOptions>({
     onPlotChange: props.onPlotChange,
     onRefuse: props.onRefuse,
@@ -97,11 +94,6 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
         else if (side === 'right') ins.right = Math.max(ins.right, hr.right - r.left);
         else if (side === 'bottom') ins.bottom = Math.max(ins.bottom, hr.bottom - r.top);
       });
-      const pill = pillRef.current;
-      if (pill) {
-        pill.style.right = `${ins.right + 12}px`;
-        pill.style.bottom = `${ins.bottom + 12}px`;
-      }
       const key = `${ins.top | 0},${ins.right | 0},${ins.bottom | 0}`;
       if (key !== last) {
         last = key;
@@ -171,6 +163,12 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
     viewerRef.current?.setSiteExtras(water, stations, transitCentre);
   }, [water, stations, transitCentre]);
 
+  const viewSeq = props.viewRequest?.seq ?? 0;
+  const viewKind = props.viewRequest?.kind ?? 'iso';
+  useEffect(() => {
+    if (viewSeq > 0) viewerRef.current?.setViewPreset(viewKind);
+  }, [viewSeq, viewKind]);
+
   const areaUnit = props.areaUnit ?? 'm2';
   useEffect(() => {
     viewerRef.current?.setAreaUnit(areaUnit);
@@ -181,28 +179,6 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
       ref={hostRef}
       className={props.className}
       style={{ position: 'relative', width: '100%', height: '100%', ...props.style }}
-    >
-      <div
-        ref={pillRef}
-        role="group"
-        aria-label="Camera view"
-        className="absolute z-[4] flex items-center rounded-full border border-hairline bg-panel/95 px-1 text-[11px] text-ink shadow-[0_1px_2px_rgba(31,29,26,0.06)]"
-        style={{ right: 12, bottom: 12 }}
-      >
-        {PRESETS.map((p, i) => (
-          <span key={p.id} className="flex items-center">
-            {i > 0 ? <span aria-hidden className="text-ink/30">·</span> : null}
-            <button
-              type="button"
-              title={p.title}
-              onClick={() => viewerRef.current?.setViewPreset(p.id)}
-              className="h-9 rounded-full px-2.5 font-medium tracking-[0.01em] hover:bg-paper focus-visible:outline focus-visible:outline-1 focus-visible:outline-ink lg:h-7"
-            >
-              {p.label}
-            </button>
-          </span>
-        ))}
-      </div>
-    </div>
+    />
   );
 }

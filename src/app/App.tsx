@@ -53,6 +53,7 @@ export function App() {
   const selectedConcept = useApp((s) => s.selectedConcept);
   const focusRule = useApp((s) => s.focusRule);
   const camera = useApp((s) => s.camera);
+  const viewRequest = useApp((s) => s.viewRequest);
   const sun = useApp((s) => s.sun);
   const areaUnit = useApp((s) => s.settings.areaUnit);
   const setPlot = useApp((s) => s.setPlot);
@@ -211,6 +212,7 @@ export function App() {
           sun={sunAt}
           lighting={sun.lighting}
           camera={camera}
+          viewRequest={viewRequest}
           areaUnit={areaUnit}
           section={section3d}
           water={water}

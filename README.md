@@ -147,7 +147,7 @@ a real-device figure.
 
 | Metric | Value |
 |---|---|
-| Main JS bundle | 1,090 kB, **296 kB gzip** |
+| Main JS bundle | 1,097 kB, **298 kB gzip** |
 | Engine worker | 189 kB, 55 kB gzip |
 | 2D map (MapLibre, lazy chunk) | 298 kB gzip, loaded only when opened |
 | Preset fixtures (lazy, first frame) | 10–17 kB gzip each |

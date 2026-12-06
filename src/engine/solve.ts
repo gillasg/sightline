@@ -90,11 +90,11 @@ export function solveEnvelope(input: EngineInput): EngineResult {
   const { ctx, far, ord, hr } = p;
   if (!ctx.roadEdges.length) notices.push({ severity: 'warn', code: 'road.none', text: 'No public road frontage found: high-rise fails; tap an edge to mark it as a road.' });
   for (const e of ctx.roadEdges) {
-    if (e.road.planned) notices.push({ severity: 'info', code: 'road.planned', text: `Planned widening ${e.road.planned.projectCode} on ${e.road.name}: setbacks and the height plane use the ${e.road.planned.width} m ROW line (Plan ข้อ 36).` });
+    if (e.road.planned) notices.push({ severity: 'info', code: 'road.planned', text: `Planned widening on ${e.road.name}: setbacks and the height plane use the ${e.road.planned.width} m ROW line (Plan §36).` });
     if (e.road.rowSource === 'measured') notices.push({ severity: 'warn', code: 'road.measured', text: `${e.road.name}: ROW measured from the road surface, not official. Confirm.` });
   }
   for (const sa of input.site.specialAreas) {
-    if (sa.kind === 'useBan' && input.buildingType !== 'condo') notices.push({ severity: 'error', code: 'special.use-ban', text: `${sa.name}: non-residential use not allowed here.` });
+    if (sa.kind === 'useBan' && input.buildingType !== 'condo') notices.push({ severity: 'error', code: 'special.use-ban', text: 'Inside a BMA special area that bans non-residential use: only housing (condo) is allowed here.' });
     if (sa.kind === 'heightCap') notices.push({ severity: 'warn', code: 'special.height', text: `${sa.name}: height cap ${sa.capM ?? '?'} m applies.` });
   }
   if (input.settings.rulesOff.length) notices.push({ severity: 'warn', code: 'rules.off', text: 'Rule off: not a legal result.' });
@@ -164,10 +164,10 @@ function ruleApplications(input: EngineInput, p: Prepared, winner: Regime): Rule
         break;
       case 'planned-road':
         if (!p.ctx.roadEdges.some((e) => e.road.planned)) status = 'na';
-        else value = p.ctx.roadEdges.filter((e) => e.road.planned).map((e) => `${e.road.planned!.projectCode}: ${e.road.rowWidth} → ${e.road.planned!.width} m`)[0];
+        else value = p.ctx.roadEdges.filter((e) => e.road.planned).map((e) => `ROW ${e.road.rowWidth} → ${e.road.planned!.width} m planned`)[0];
         break;
       case 'height-plane':
-        reading = it.cornerRule === 'nearest' ? 'Nearest road (Ord. 49)' : 'Wider road (MR 55 ข้อ 45–46)';
+        reading = it.cornerRule === 'nearest' ? 'Nearest road (Ord. 49)' : 'Wider road (MR 55 §45–46)';
         value = e0 ? `2 × distance to far side of ${e0.road.name} (${e0.widthUsed} m)` : 'No road';
         break;
       case 'permeable':

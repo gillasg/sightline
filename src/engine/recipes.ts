@@ -281,7 +281,7 @@ function useCap(env: RecipeEnv): { cap: number; reason?: string } {
     const t = useTest('hotel', 81, row, fr, env.stationM);
     if (t.ok) return { cap: Infinity };
     const gross = (80.4 * env.s.avgUnitM2 * 100) / env.s.efficiencyPct; // checker rounds rooms
-    return { cap: gross, reason: 'Capped at 80 rooms: road < 12 m and no station within 500 m (ข้อ 17(8))' };
+    return { cap: gross, reason: 'Capped at 80 rooms: road < 12 m and no station within 500 m (§17(8))' };
   }
   const t = useTest(env.type, 1e9, row, fr, env.stationM);
   if (t.ok) return { cap: Infinity };
@@ -522,7 +522,7 @@ export function towerRecipe(env: RecipeEnv, slim = false): Concept {
       ];
       // one prism per floor while searching for the deck; grouped below
       for (let j = 0; j < plates.length; j++) prisms.push(...prismsOf(env, plates[j], podH + j * s.upperFloorM, podH + (j + 1) * s.upperFloorM, 1, use));
-      // roof deck (MR 33 ข้อ 29): a clear 10 × 10 m square on the top plate; drop top floors until one fits
+      // roof deck (MR 33 §29): a clear 10 × 10 m square on the top plate; drop top floors until one fits
       let deck: Ring | null = null;
       while (plates.length && !(deck = deckOn(env, plates[plates.length - 1], ax))) {
         plates.pop();
@@ -544,7 +544,7 @@ export function towerRecipe(env: RecipeEnv, slim = false): Concept {
       // 6 m ring; the 3.2 m mitre (limit 4×) also covers acute podium corners
       const ringOut = union(offset(podium, MR33.fireRoadM, JoinType.Miter), offset(podium, MR33.fireRoadM / 2 + 0.2, JoinType.Miter));
       const ringP = clean(difference(intersect(ringOut, ctx.plot), podium), 0.5);
-      // the 6 m ring must close inside the plot (MR 33 ข้อ 3); a ring cut by the boundary or ROW is no fire road
+      // the 6 m ring must close inside the plot (MR 33 §3); a ring cut by the boundary or ROW is no fire road
       const ringNeed = difference(offset(podium, MR33.fireRoadM / 2, JoinType.Miter), podium);
       if (areaM2(difference(ringNeed, ringP)) > 1) { lastRingCut = true; continue; }
       const perm = clean(difference(difference(ctx.plot, podium), ringP), 0.5);
@@ -555,7 +555,7 @@ export function towerRecipe(env: RecipeEnv, slim = false): Concept {
       if (!best || gfa > best.gfa) best = { d, gfa };
     }
   }
-  if (!best) return concept(env, id, name, null, lastRingCut ? 'The 6 m fire-road ring around the podium would leave the plot (MR 33 ข้อ 3)' : 'No tower plate ≥ ' + s.minPlateWidthM + ' m wide with a 10 × 10 m roof deck fits under the height plane');
+  if (!best) return concept(env, id, name, null, lastRingCut ? 'The 6 m fire-road ring around the podium would leave the plot (MR 33 §3)' : 'No tower plate ≥ ' + s.minPlateWidthM + ' m wide with a 10 × 10 m roof deck fits under the height plane');
   const tb = best.d.buildings[0];
   if (tb.roofZ < HIGHRISE_HEIGHT_M && best.gfa < VERY_LARGE_GFA_M2) {
     return concept(env, id, name, null, `Stays under 23 m and 10,000 m², so it is not a high-rise (${cap.reason ?? 'parking and FAR limits'}); see the low-rise designs`);
@@ -744,7 +744,7 @@ export function lowriseClusterRecipe(env: RecipeEnv): Concept {
   const tops = lowriseFloors(env);
   const nFull = Math.min(env.ord.raw.length, tops.length);
   if (!nFull) return concept(env, 'lowrise-cluster', name, null, 'No buildable area under 23 m');
-  // Try full height first; on tight plots fall back to blocks ≤ 9 m (4 m gap, MR 55 ข้อ 48).
+  // Try full height first; on tight plots fall back to blocks ≤ 9 m (4 m gap, MR 55 §48).
   const nLow = tops.filter((z) => z <= 9 + 1e-9).length;
   const tries = [nFull, ...(nLow > 0 && nLow < nFull ? [nLow] : [])];
   let lastGap = 6;
@@ -792,7 +792,7 @@ function clusterAt(env: RecipeEnv, n: number, H: number): { ok: Concept | null; 
     blocks.length = 0;
     blocks.push(...kept);
     if (blocks.length < 2) continue;
-    const c = buildLow(env, blocks, 'lowrise-cluster', name, n < 8 && H <= 9 ? 'Blocks kept ≤ 9 m so a 4 m gap is enough (MR 55 ข้อ 48)' : undefined);
+    const c = buildLow(env, blocks, 'lowrise-cluster', name, n < 8 && H <= 9 ? 'Blocks kept ≤ 9 m so a 4 m gap is enough (MR 55 §48)' : undefined);
     if (c.status === 'ok' && (!bestC || (c.schedule!.gfaTotal > (bestC.schedule?.gfaTotal ?? 0)))) bestC = c;
   }
   return { ok: bestC, gap };
@@ -812,7 +812,7 @@ export function courtyardRecipe(env: RecipeEnv, name = 'Courtyard Mid-Rise'): Co
   const fp0 = clean(opening(env.ord.raw[n - 1], minW));
   if (areaM2(fp0) < 300) return concept(env, id, name, null, `No plate wide enough for a courtyard with ${minW} m arms`);
   const capArea = Math.min(lowFootprintCap(env, Math.min(env.farTotal, ORD_MAX), areaM2(fp0)), ORD_MAX / n, env.farTotal / n);
-  // the court must be at least the facing-wall spacing wide (MR 55 ข้อ 48), and never under 8 m
+  // the court must be at least the facing-wall spacing wide (MR 55 §48), and never under 8 m
   const courtMin = Math.max(8, buildingSpacingM(H, H) + 0.1);
   const f = env.ctx.frame;
   const o: Vec2 = [0, 0];
@@ -939,7 +939,7 @@ export function shophouseRecipe(env: RecipeEnv, unitLimit = Infinity, storeyCap 
         units++;
       }
       lanes.push(clean(intersect(f.ringPaths(orect(a, ax, s0, s0 + nRow * SHOPHOUSE.minUnitWidthM, start + depth, start + depth + SHOPHOUSE.rearSpaceM)), ctx.plot), 0.5));
-      // row break: shophouse 4 m break, or the MR 55 ข้อ 48 spacing between buildings if wider
+      // row break: shophouse 4 m break, or the MR 55 §48 spacing between buildings if wider
       s0 += nRow * SHOPHOUSE.minUnitWidthM + Math.max(SHOPHOUSE.rowGapM, buildingSpacingM(H, H) + 0.1);
     }
     break; // one frontage keeps rows clear of each other

@@ -1,14 +1,12 @@
 import type { AreaSchedule, CheckResult, Concept, Mismatch } from '../../contracts/engine';
 import { useApp } from '../../app/store';
 import { Section } from '../../app/Section';
-import { Y10 } from '../../law/zones';
 import { RULE_BY_ID } from '../../law/rules';
 import { buildChecklist } from '../registry';
 import { cn } from '../cn';
 import {
   formatArea,
   formatCheckComparison,
-  formatCheckStatus,
   formatFar,
   formatLength,
   formatNumber,
@@ -17,10 +15,11 @@ import {
   formatUnits,
   formatVolume,
   gfaSplit,
+  plain,
   scheduleLines,
   shortConceptName,
 } from '../format';
-import { Chip, EmptyHint, MoreDetails, SectionTitle } from '../components/Primitives';
+import { EmptyHint, ModeHeader, MoreDetails, SectionTitle } from '../components/Primitives';
 
 function checkFor(checks: CheckResult[], id: Concept['id']): CheckResult | null {
   return checks.find((check) => check.conceptId === id) ?? null;
@@ -36,27 +35,38 @@ const SPLIT_COLOR: Record<string, string> = {
   plant: '#BDB6AA',
 };
 
-function ConceptCard({ concept, selected }: { concept: Concept; selected: boolean }) {
-  const result = useApp((s) => s.result)!;
+/** One plain-English line on what each scheme is, architecturally. */
+export function conceptTagline(c: Concept): string {
+  const sch = c.schedule;
+  const fl = sch ? sch.floors : 0;
+  const n = c.design?.buildings.length ?? 0;
+  switch (c.id) {
+    case 'tower':
+      return 'Max-yield stepped tower on a parking podium';
+    case 'tower-slim':
+      return 'Slim shaft on a landscaped podium terrace';
+    case 'lowrise-block':
+      return `Single ${fl}-floor block · stays under the high-rise rules`;
+    case 'lowrise-cluster':
+      return `${n} ${fl}-floor blocks around open ground`;
+    case 'courtyard':
+      return /L-shaped/.test(c.reason ?? '') ? `${fl}-floor L-block around a corner garden` : `${fl}-floor U-block around a central garden`;
+    case 'shophouse-row':
+      return `${sch?.units ?? ''} shophouses on 4 m bays · shop below, living above`;
+    case 'retail-block':
+      return `Single ${fl}-floor retail block`;
+    default:
+      return '';
+  }
+}
+
+function ConceptRow({ concept, selected }: { concept: Concept; selected: boolean }) {
   const checks = useApp((s) => s.checks);
   const unit = useApp((s) => s.settings.areaUnit);
   const selectConcept = useApp((s) => s.selectConcept);
   const check = checkFor(checks, concept.id);
-  const schedule = concept.schedule;
-  const regime = concept.design?.buildings[0]?.regime ?? result.winner;
-  const envelope = result.envelopes[regime];
-
-  if (concept.status !== 'ok' || !schedule) {
-    return (
-      <div className="rounded-[2px] border border-hairline bg-card/20 px-2.5 py-2 opacity-70">
-        <div className="flex items-start justify-between gap-2">
-          <span className="text-[12px] font-medium leading-tight text-ink-2">{concept.name}</span>
-          <Chip>unavailable</Chip>
-        </div>
-        <p className="mt-1 text-[10px] leading-snug text-ink-2">{concept.reason ?? 'The recipe could not fit a legal design on this plot.'}</p>
-      </div>
-    );
-  }
+  const schedule = concept.schedule!;
+  const allPass = check ? check.pass === check.total : false;
 
   return (
     <button
@@ -64,38 +74,26 @@ function ConceptCard({ concept, selected }: { concept: Concept; selected: boolea
       aria-pressed={selected}
       onClick={() => selectConcept(selected ? null : concept.id)}
       className={cn(
-        'sl-focus w-full rounded-[2px] border px-2.5 py-2 text-left transition-colors',
-        selected ? 'border-ink bg-paper' : 'border-hairline bg-panel hover:bg-card/40',
+        'sl-focus block w-full rounded-[2px] border border-l-[3px] px-2.5 py-1.5 text-left transition-colors',
+        selected ? 'border-ink border-l-wood bg-paper' : 'border-hairline border-l-transparent bg-panel hover:bg-card/40',
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <div className="truncate text-[12px] font-medium leading-tight text-ink">{concept.name}</div>
-          <div className="smallcaps mt-0.5 text-[8px] text-ink-2">
-            {regime === 'highrise' ? 'high-rise recipe' : 'ordinary recipe'} · {concept.id} · ok
-          </div>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {selected ? <Chip tone="solid">selected</Chip> : null}
-          <Chip tone={check ? 'pass' : 'plain'}>{check ? `${check.pass}/${check.total} pass` : 'ok'}</Chip>
-        </div>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-[12px] font-medium leading-snug text-ink">{concept.name}</span>
+        <span
+          className={cn(
+            'num shrink-0 rounded-[2px] border px-1 text-[9px] leading-[15px]',
+            !check ? 'border-hairline text-ink-2' : allPass ? 'border-pass/50 text-pass' : 'border-fail/60 bg-fail/5 text-fail',
+          )}
+        >
+          {check ? `${allPass ? '✓' : '✗'} ${check.pass}/${check.total}` : 'checking'}
+        </span>
       </div>
-      {/* three headline numbers, then one subdued line of detail */}
-      <div className="mt-2 grid grid-cols-3 gap-2">
-        {[
-          ['floor area', formatArea(schedule.gfaTotal, unit)],
-          ['height', `${formatLength(schedule.heightM)} · ${formatNumber(schedule.floors)} fl`],
-          [schedule.unitsLabel, formatNumber(schedule.units)],
-        ].map(([label, value]) => (
-          <div key={label} className="min-w-0">
-            <div className="num truncate text-[13px] font-medium leading-tight text-ink">{value}</div>
-            <div className="text-[9px] leading-tight text-ink-2">{label}</div>
-          </div>
-        ))}
+      <div className="num mt-0.5 truncate text-[11px] leading-snug text-ink">
+        {formatArea(schedule.gfaTotal, unit)} · {formatNumber(schedule.floors)} fl · {formatNumber(schedule.units)} {schedule.unitsLabel}
+        <span className="text-ink-2"> · {formatLength(schedule.heightM)}</span>
       </div>
-      <div className="num mt-1.5 text-[9px] leading-tight text-ink-2/85">
-        FAR {formatFar(schedule.far)} of {formatFar(Y10.far)} · height cap {formatLength(envelope.heightCapM)} · footprint {formatArea(schedule.footprintM2, unit)}
-      </div>
+      <div className="mt-0.5 truncate text-[10px] leading-snug text-ink-2">{conceptTagline(concept)}</div>
     </button>
   );
 }
@@ -123,78 +121,99 @@ function MismatchBanner({ mismatches }: { mismatches: Mismatch[] }) {
   );
 }
 
-function Checklist({ check, concept }: { check: CheckResult; concept: Concept }) {
+/** How close a passing check is to its limit (1 = at the limit); null for met-or-not checks. */
+function utilisation(r: CheckResult['rows'][number]): number | null {
+  if (r.status !== 'pass' || r.measured === null || r.limit === null || r.limit <= 0 || r.measured <= 0) return null;
+  if ((r.unit === '%' && r.limit === 100) || r.unit === 'count') return null;
+  if (r.ruleId === 'floor-height' || r.ruleId === 'plate-width') return null;
+  const u = r.op === '<=' || r.op === '<' ? r.measured / r.limit : r.op === '>=' || r.op === '>' ? r.limit / r.measured : 0;
+  return u > 0 ? Math.min(u, 1) : null;
+}
+
+function CheckLine({ row, def, onFocus, focused }: { row: CheckResult['rows'][number]; def: (typeof RULE_BY_ID)[keyof typeof RULE_BY_ID]; onFocus?: () => void; focused?: boolean }) {
   const unit = useApp((s) => s.settings.areaUnit);
+  const fail = row.status === 'fail';
+  const cmp = formatCheckComparison(row, unit);
+  const body = (
+    <div className="flex items-center gap-1.5">
+      <span
+        aria-hidden="true"
+        className={cn(
+          'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-[2px] border text-[8px] leading-none',
+          row.status === 'pass' && 'border-pass/50 text-pass',
+          fail && 'border-fail/60 bg-fail/10 text-fail',
+          (row.status === 'info' || row.status === 'na') && 'border-hairline text-ink-2',
+        )}
+      >
+        {row.status === 'pass' ? '✓' : fail ? '✗' : row.status === 'info' ? 'i' : '–'}
+      </span>
+      <span className={cn('min-w-0 truncate text-[11px] leading-snug', fail ? 'font-medium text-fail' : 'text-ink')}>{def.title}</span>
+      {cmp ? <span className="num ml-auto shrink-0 text-[10px] text-ink-2">{cmp}</span> : <span className="ml-auto" />}
+      <span className="shrink-0 text-[9px] text-ink-2/80">{def.clauses[0]?.short}</span>
+    </div>
+  );
+  return (
+    <div title={plain(row.text)}>
+      {fail && onFocus ? (
+        <button type="button" onClick={onFocus} aria-pressed={focused} className={cn('sl-focus block w-full rounded-[2px] px-1.5 py-1 text-left', focused ? 'bg-fail/10' : 'hover:bg-fail/5')}>
+          {body}
+          <p className="mt-0.5 pl-5 text-[10px] leading-snug text-fail/90">{plain(row.text)}</p>
+        </button>
+      ) : (
+        <div className="px-1.5 py-1">{body}</div>
+      )}
+    </div>
+  );
+}
+
+function Checklist({ check, concept }: { check: CheckResult; concept: Concept }) {
   const focusRule = useApp((s) => s.focusRule);
   const setFocusRule = useApp((s) => s.setFocusRule);
   const rows = buildChecklist(check.rows);
+  const fails = rows.filter((r) => r.row.status === 'fail');
+  const allPass = fails.length === 0 && check.pass === check.total;
+  // the key checks: failures first, then the passing checks closest to their limits
+  const ranked = rows
+    .filter((r) => r.row.status === 'pass')
+    .map((r) => ({ r, u: utilisation(r.row) }))
+    .filter((x) => x.u !== null)
+    .sort((a, b) => (b.u ?? 0) - (a.u ?? 0))
+    .map((x) => x.r);
+  const key = [...fails, ...ranked].slice(0, Math.max(4, fails.length));
+  const tight = tightestCheck(check, concept);
 
   return (
     <section>
-      <SectionTitle hint={`${check.pass}/${check.total} pass`}>Checklist · {concept.name}</SectionTitle>
-      {check.mismatches.length ? <div className="mb-2"><MismatchBanner mismatches={check.mismatches} /></div> : null}
-      <div className="space-y-1">
-        {rows.map(({ row, def }) => {
-          const fail = row.status === 'fail';
-          const focus = focusRule === def.id;
-          const body = (
-            <>
-              <div className="flex items-start gap-1.5">
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    'mt-px flex h-4 w-4 shrink-0 items-center justify-center rounded-[2px] border text-[9px] leading-none',
-                    row.status === 'pass' && 'border-pass/50 text-pass',
-                    fail && 'border-fail/60 bg-fail/10 text-fail',
-                    row.status === 'info' && 'border-hairline text-ink-2',
-                    row.status === 'na' && 'border-hairline text-ink-2/60',
-                  )}
-                >
-                  {row.status === 'pass' ? '✓' : fail ? '✗' : row.status === 'info' ? 'i' : '–'}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-baseline gap-1.5">
-                    <span className={cn('text-[10px] font-medium leading-tight', fail ? 'text-fail' : 'text-ink')}>{def.title}</span>
-                    <span className="smallcaps text-[8px] text-ink-2">{formatCheckStatus(row.status)}</span>
-                  </div>
-                  <div className="mt-0.5 text-[10px] leading-snug text-ink-2">{row.text}</div>
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                    {formatCheckComparison(row, unit) ? <span className="num text-[10px] text-ink">{formatCheckComparison(row, unit)}</span> : null}
-                    {def.clauses.slice(0, 2).map((clause) => (
-                      <Chip key={clause.short} title={clause.full}>{clause.short}</Chip>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </>
-          );
-          return fail ? (
-            <button
-              key={def.id}
-              type="button"
-              onClick={() => setFocusRule(focus ? null : def.id)}
-              aria-pressed={focus}
-              className={cn(
-                'sl-focus relative block w-full overflow-hidden rounded-[2px] border border-l-2 px-2 py-1.5 text-left transition-colors',
-                focus ? 'border-fail border-l-fail bg-fail/10' : 'border-fail/30 border-l-fail/60 bg-fail/5 hover:bg-fail/10',
-              )}
-            >
-              <span aria-hidden="true" className="hatch-fail absolute inset-y-0 left-0 w-1.5 opacity-70" />
-              {body}
-            </button>
-          ) : (
-            <div
-              key={def.id}
-              className="rounded-[2px] border border-hairline border-l-2 border-l-transparent px-2 py-1.5"
-            >
-              {body}
-            </div>
-          );
-        })}
+      <SectionTitle hint={concept.name}>Compliance check</SectionTitle>
+      <div
+        className={cn(
+          'mb-1.5 rounded-[2px] border px-2 py-1.5 text-[11px] leading-snug',
+          allPass ? 'border-pass/40 bg-pass-tint/30 text-ink' : 'border-fail/50 bg-fail/5 text-fail',
+        )}
+      >
+        {allPass ? (
+          <>
+            <span className="font-medium text-pass">✓ {check.pass}/{check.total} pass</span>
+            {tight !== '—' ? <span className="text-ink-2"> · Tightest: {tight.replace(/ · (\d+%)$/, ' ($1)')}</span> : null}
+          </>
+        ) : (
+          <span className="font-medium">✗ {fails.length} of {check.total} {fails.length === 1 ? 'check fails' : 'checks fail'}</span>
+        )}
       </div>
-      <p className="mt-1.5 text-[9px] leading-snug text-ink-2">
-        Checker measurements, never the recipe&apos;s claims. {check.pass} of {check.total} pass.
-      </p>
+      {check.mismatches.length ? <div className="mb-1.5"><MismatchBanner mismatches={check.mismatches} /></div> : null}
+      <div className="divide-y divide-hairline/70 rounded-[2px] border border-hairline">
+        {key.map(({ row, def }) => (
+          <CheckLine key={def.id} row={row} def={def} focused={focusRule === def.id} onFocus={() => setFocusRule(focusRule === def.id ? null : def.id)} />
+        ))}
+      </div>
+      <MoreDetails className="mt-1" label={`Show all ${check.total} checks`}>
+        <div className="divide-y divide-hairline/70 rounded-[2px] border border-hairline">
+          {rows.map(({ row, def }) => (
+            <CheckLine key={def.id} row={row} def={def} focused={focusRule === def.id} onFocus={() => setFocusRule(focusRule === def.id ? null : def.id)} />
+          ))}
+        </div>
+        <p className="text-[9px] leading-snug text-ink-2">Checker measurements from the final geometry, never the recipe&apos;s claims. Thai clause text is in § Rules.</p>
+      </MoreDetails>
     </section>
   );
 }
@@ -453,61 +472,80 @@ export function ConceptsPanel() {
   const selected = selectedId ? concepts.find((c) => c.id === selectedId) ?? null : null;
   const selectedCheck = selected ? checkFor(checks, selected.id) : null;
 
+  const fitted = concepts.filter((c) => c.status === 'ok' && c.schedule);
+  const unfit = concepts.filter((c) => !(c.status === 'ok' && c.schedule));
+  const viewToggle = (
+    <div role="group" aria-label="Concept layout" className="inline-flex">
+      {(['cards', 'compare'] as const).map((v, i) => (
+        <button
+          key={v}
+          type="button"
+          aria-pressed={conceptView === v}
+          onClick={() => setConceptView(v)}
+          className={cn(
+            'sl-focus h-11 border px-2.5 text-[10px] lg:h-6',
+            i > 0 && '-ml-px',
+            conceptView === v ? 'border-ink bg-ink text-panel' : 'border-wood/40 bg-panel text-ink hover:bg-card/60',
+          )}
+        >
+          {v === 'cards' ? 'Cards' : 'Compare'}
+        </button>
+      ))}
+    </div>
+  );
+
   return (
     <div className="space-y-5">
-      <section>
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <span className="smallcaps text-[9px] text-ink-2">
-            Concepts · {concepts.filter((c) => c.status === 'ok').length}/{concepts.length} fitted
-          </span>
-          <div role="group" aria-label="Concept layout" className="flex">
-            {(['cards', 'compare'] as const).map((v, i) => (
-              <button
-                key={v}
-                type="button"
-                aria-pressed={conceptView === v}
-                onClick={() => setConceptView(v)}
-                className={cn(
-                  'sl-focus h-11 border border-hairline px-2.5 text-[10px] lg:h-6',
-                  i > 0 && '-ml-px',
-                  conceptView === v ? 'border-ink bg-ink text-panel' : 'bg-panel text-ink hover:bg-card/60',
-                )}
-              >
-                {v === 'cards' ? 'Cards' : 'Compare'}
-              </button>
-            ))}
+      <div className="space-y-2">
+        <ModeHeader tone="wood" kicker="Fitting designs" right={viewToggle}>
+          <div className="text-[17px] font-medium leading-tight text-ink">
+            {fitted.length} {fitted.length === 1 ? 'building that fits' : 'buildings that fit'}
           </div>
-        </div>
+          <div className="mt-0.5 text-[10px] leading-snug text-ink-2">Each scheme is independently measured against every rule.</div>
+        </ModeHeader>
         {conceptView === 'compare' ? (
-          <CompareTable concepts={concepts.filter((c) => c.status === 'ok')} />
+          <CompareTable concepts={fitted} />
         ) : (
-          <div className="space-y-1.5">
-            {concepts.map((concept) => (
-              <ConceptCard key={concept.id} concept={concept} selected={concept.id === selectedId} />
+          <div className="space-y-1">
+            {fitted.map((concept) => (
+              <ConceptRow key={concept.id} concept={concept} selected={concept.id === selectedId} />
             ))}
           </div>
         )}
-      </section>
-
-      <section>
-        <SectionTitle hint="2 : 1 from the far ROW line">Section · the sightline</SectionTitle>
-        <Section />
-      </section>
+        {unfit.length ? (
+          <MoreDetails label={`${unfit.length} ${unfit.length === 1 ? "scheme doesn't" : "schemes don't"} fit here`}>
+            <div className="space-y-1">
+              {unfit.map((c) => (
+                <div key={c.id} className="rounded-[2px] border border-hairline bg-card/20 px-2.5 py-1.5">
+                  <div className="text-[11px] font-medium text-ink-2">{c.name}</div>
+                  <div className="text-[10px] leading-snug text-ink-2">{plain(c.reason ?? 'The recipe could not fit a legal design on this plot.')}</div>
+                </div>
+              ))}
+            </div>
+          </MoreDetails>
+        ) : null}
+      </div>
 
       {selected && selected.schedule ? (
-        <>
-          {selectedCheck ? (
-            <Checklist check={selectedCheck} concept={selected} />
-          ) : (
-            <EmptyHint>The checker is still measuring this concept.</EmptyHint>
-          )}
-          <FarSplit schedule={selected.schedule} />
-          <AreaScheduleView schedule={selected.schedule} plotAreaM2={result.plotAreaM2} />
-        </>
+        selectedCheck ? (
+          <Checklist check={selectedCheck} concept={selected} />
+        ) : (
+          <EmptyHint>The checker is still measuring this concept.</EmptyHint>
+        )
       ) : (
-        <EmptyHint>Select a fitted concept to see its independent checklist, FAR split and area schedule.</EmptyHint>
+        <EmptyHint>Select a design to see its compliance check.</EmptyHint>
       )}
 
+      <MoreDetails label="Section cut A–A′">
+        <Section />
+      </MoreDetails>
+
+      {selected && selected.schedule ? (
+        <MoreDetails label="Floor-area split and area schedule">
+          <FarSplit schedule={selected.schedule} />
+          <AreaScheduleView schedule={selected.schedule} plotAreaM2={result.plotAreaM2} />
+        </MoreDetails>
+      ) : null}
     </div>
   );
 }

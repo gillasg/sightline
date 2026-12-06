@@ -53,6 +53,8 @@ export interface AppState {
   mode: Mode;
   view: ViewKind;
   camera: CameraKind;
+  /** One-shot camera preset request from the canvas view chip (seq bumps on every click). */
+  viewRequest: { kind: 'iso' | 'street' | 'top'; seq: number } | null;
   sheet: SheetSnap;
   /** Which envelope the 3D view shows in "What's allowed". */
   regimeView: Regime | 'winner';
@@ -95,6 +97,7 @@ export interface AppState {
   setMode(m: Mode): void;
   setView(v: ViewKind): void;
   setCamera(c: CameraKind): void;
+  requestView(kind: 'iso' | 'street' | 'top'): void;
   setSheet(s: SheetSnap): void;
   setRegimeView(r: Regime | 'winner'): void;
   selectConcept(c: ConceptKind | null): void;
@@ -187,6 +190,7 @@ export const useApp = create<AppState>((set, get) => {
     mode: 'allowed',
     view: '3d',
     camera: 'perspective',
+    viewRequest: null,
     sheet: 'peek',
     regimeView: 'winner',
     selectedConcept: initial.result.concepts ? flagship(initial.result.concepts, initial.checks) : firstOk(initial.result),
@@ -258,6 +262,9 @@ export const useApp = create<AppState>((set, get) => {
     },
     setView(v) {
       set({ view: v });
+    },
+    requestView(kind) {
+      set({ viewRequest: { kind, seq: (get().viewRequest?.seq ?? 0) + 1 } });
     },
     setCamera(c) {
       set({ camera: c });

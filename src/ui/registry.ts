@@ -111,7 +111,7 @@ export const SWITCH_OPTIONS: Record<keyof Interpretations, SwitchOption[]> = {
   ],
   cornerRule: [
     { value: 'nearest', label: 'Nearest road', hint: 'Ord. 49: nearest road sets the height plane' },
-    { value: 'wider', label: 'Wider road', hint: 'MR 55 ข้อ 45–46: wider road sets it' },
+    { value: 'wider', label: 'Wider road', hint: 'MR 55 §45–46: wider road sets it' },
   ],
   paversPermeable: [
     { value: false, label: 'Soil only', hint: 'Grass pavers do not count as permeable' },
