@@ -195,19 +195,24 @@ GPU frame rate on real desktop and mobile devices has not been measured.
 
 ## Tests
 
-- **140 tests across 21 files** (Vitest): law numbers, envelope, resolver,
+- **339 tests across 22 files** (Vitest): law numbers, envelope, resolver,
   tiles, road names, formatting, UI registry, sun helpers, an app smoke test, a
   regression test that road tags stay on the right edge when the plot guard
   merges, drops or re-winds vertices, the live tuner (untouched at its own
-  parameters, red failing floors past the legal stack, snap to legal) and
-  building picking, footprint cleanup, map search and the takeaway sentence.
+  parameters, red failing floors past the legal stack, snap to legal),
+  building picking, footprint cleanup, map search, the takeaway sentence, and
+  a **199-test monotonicity & statutory-cliff audit** (`tests/monotonicity.test.ts`)
+  covering plot-scale sweeps (`0.6×`–`4.0×`), statutory use/regime caps (`1,000` /
+  `2,000` / `5,000` / `10,000` / `30,000 m²`, 80 hotel rooms), road-width sweeps
+  (`5`–`40 m`), corner-plot side-soi isolation, concept yield scaling, and
+  every single what-if rule toggle across all 4 presets and 4 building types.
 - **Golden checker cases** (D1–D6) with hand-worked expected values.
 - **Fuzz:** 200 random plots (convex, concave, star, sliver, tiny and very large)
-  across all four building types gave 480 designs (all seven recipes, including
+  across all four building types gave 510 designs (all seven recipes, including
   Slim Point Tower and Courtyard), none of which crashed, went non-finite, left
-  the plot or exceeded FAR. The independent checker passes **480 of 480 (100%)**,
+  the plot or exceeded FAR. The independent checker passes **510 of 510 (100%)**,
   including the 6 m fire-road ring on acute-corner plots and the 10 × 10 m roof
   deck on slim tapered tower tops;
-  `npm test` now asserts every checker row passes, not just structural safety.
+  `npm test` asserts every checker row passes, not just structural safety.
   Checker fuzz covers 120 random rings and 80 random designs.
 - `npm run lint` (ESLint) and `tsc -b` are clean.

@@ -219,20 +219,30 @@ export interface SliceOpts {
   buildingHeightM: number;
   heightPlane: boolean;
   setbacks: boolean;
+  /** Fine-grained toggles for What-If mode (default: follow `setbacks`). */
+  roadSetback?: boolean;
+  sideRear?: boolean;
+  clearance?: boolean;
 }
 
 /** Allowed area for the floor band whose top is zTop. */
 export function sliceAt(ctx: EnvelopeContext, zTop: number, o: SliceOpts): P64 {
   const f = ctx.frame;
   let a = ctx.plot;
-  if (o.setbacks) {
-    const inset = o.regime === 'ordinary' ? sideRearInsetM(zTop, o.buildingHeightM) : -1;
-    const key = `${o.regime}|${inset}`;
+  const doRoad = o.roadSetback ?? o.setbacks;
+  const doSide = o.sideRear ?? o.setbacks;
+  const doClear = o.clearance ?? o.setbacks;
+  if (doRoad || (o.regime === 'ordinary' ? doSide : doClear)) {
+    const inset = o.regime === 'ordinary' ? (doSide ? sideRearInsetM(zTop, o.buildingHeightM) : 0) : -1;
+    const key = `${o.regime}|${inset}|${doRoad ? 1 : 0}|${doSide ? 1 : 0}|${doClear ? 1 : 0}`;
     let base = ctx.baseMemo.get(key);
     if (!base) {
-      base = difference(a, ctx.setbackCut);
-      if (o.regime === 'ordinary') base = difference(base, bufferLines(ctx.boundaryEdges.map((e) => f.line(e)), inset + SAFETY_M));
-      else base = difference(base, offsetInsetAll(ctx));
+      base = doRoad ? difference(a, ctx.setbackCut) : a;
+      if (o.regime === 'ordinary') {
+        if (doSide) base = difference(base, bufferLines(ctx.boundaryEdges.map((e) => f.line(e)), inset + SAFETY_M));
+      } else if (doClear) {
+        base = difference(base, offsetInsetAll(ctx));
+      }
       base = clean(base);
       ctx.baseMemo.set(key, base);
     }
@@ -265,8 +275,41 @@ export interface EnvelopeOut {
   footprintCapM2: number;
 }
 
-function footprintCap(t: BuildingType, plotM2: number, gfa: number, largestFloor: number): number {
-  return Math.max(0, plotM2 - requiredOpenSpaceM2(t, plotM2, gfa, largestFloor).required);
+/**
+ * Exact maximum footprint cap c* satisfying open-space rules (OSR + building-control) for a stack
+ * of floor areas capped at `maxGfa`. Because allowedCap(c) is continuous and non-increasing in c,
+ * bisection finds the unique fixed point and guarantees GFA is monotonically non-decreasing in
+ * `maxGfa`, `plotM2`, and every floor area (never collapses to 0 when FAR is lifted).
+ */
+function solveFootprintCap(
+  t: BuildingType,
+  plotM2: number,
+  areas: number[],
+  maxGfa: number,
+  useOsr: boolean,
+  useBc: boolean,
+): number {
+  if (!useOsr && !useBc) return plotM2;
+  const upper = useBc ? Math.max(0, plotM2 * (1 - bcOpenSpacePct(t) / 100)) : plotM2;
+  if (!useOsr || !areas.length) return upper;
+  const largest = areas[0];
+  const allowedAt = (c: number) => {
+    let g = 0;
+    for (let i = 0; i < areas.length; i++) g += Math.min(areas[i], c);
+    g = Math.min(g, maxGfa);
+    const req = requiredOpenSpaceM2(t, plotM2, g, Math.min(largest, c), 4);
+    const need = Math.max(req.osr, useBc ? Math.max(req.bcLand, req.bcFloor) : 0);
+    return Math.max(0, plotM2 - need);
+  };
+  if (upper <= allowedAt(upper)) return upper;
+  let lo = 0;
+  let hi = upper;
+  for (let it = 0; it < 30; it++) {
+    const mid = (lo + hi) / 2;
+    if (mid <= allowedAt(mid)) lo = mid;
+    else hi = mid;
+  }
+  return lo;
 }
 
 /** Largest t ≥ 0 inset of `fp` so that permeable ≥ 50% of open space with a 6 m fire ring (#36 provided). */
@@ -301,9 +344,12 @@ export function solveRegime(
   gfaCap = Infinity,
 ): EnvelopeOut {
   const limit = Math.min(farTotal, gfaCap);
+  const maxGfa = regime === 'ordinary' ? Math.min(limit, ORDINARY_MAX_GFA) : limit;
   const f = ctx.frame;
   const hp = !off.has('height-plane');
-  const sb = !(off.has('road-setback') && off.has('side-rear'));
+  const doRoad = !off.has('road-setback');
+  const doSide = !off.has('side-rear');
+  const doClear = !off.has('highrise-clearance');
   const tops =
     regime === 'ordinary'
       ? floorTops(s, HIGHRISE_HEIGHT_M - 0.001, 40)
@@ -311,67 +357,82 @@ export function solveRegime(
   const H = tops.length ? tops[tops.length - 1] : 0;
   const raw: P64[] = [];
   for (const z of tops) {
-    const a = sliceAt(ctx, z, { regime, buildingHeightM: H, heightPlane: hp, setbacks: sb });
+    const a = sliceAt(ctx, z, { regime, buildingHeightM: H, heightPlane: hp, setbacks: true, roadSetback: doRoad, sideRear: doSide, clearance: doClear });
     if (areaM2(a) < 1) break;
     raw.push(a);
   }
   // High-rise: the fire-road ring must leave 50% permeable → shrink ground footprint.
   let groundFp = raw[0] ?? newPaths();
   let fireT = 0;
-  if (regime === 'highrise' && raw.length && !off.has('fire-road')) {
+  if (regime === 'highrise' && raw.length && !off.has('fire-road') && !off.has('permeable')) {
     const r = fireRoadBalance(ctx, groundFp);
     groundFp = r.fp;
     fireT = r.t;
   }
-  // Footprint cap from open space (iterate GFA ↔ OSR).
-  let cap = ctx.plotAreaM2;
-  let gfa = 0;
-  const largest = raw.length ? areaM2(raw[0]) : 0;
-  for (let it = 0; it < 6; it++) {
-    cap = off.has('osr') && off.has('open-space-bc') ? ctx.plotAreaM2 : footprintCap(t, ctx.plotAreaM2, Math.min(limit, gfa || limit), Math.min(largest, cap));
-    gfa = 0;
-    for (let i = 0; i < raw.length; i++) {
-      const a = i === 0 || regime === 'highrise' ? areaM2(intersect(raw[i], groundFp)) : areaM2(raw[i]);
-      gfa += Math.min(a, cap);
-    }
-    gfa = Math.min(gfa, limit);
-  }
-  const slices: EnvelopeSlice[] = [];
-  let legal = 0;
-  let practical = 0;
-  const maxGfa = regime === 'ordinary' ? Math.min(limit, ORDINARY_MAX_GFA) : limit;
+  const floorSlices: P64[] = [];
+  const floorAreas: number[] = [];
   for (let i = 0; i < raw.length; i++) {
     const area = regime === 'highrise' ? clean(intersect(raw[i], groundFp)) : raw[i];
     const aM = areaM2(area);
     if (aM < 1) break;
-    const prac = clean(opening(area, s.minPlateWidthM));
-    const pM = areaM2(prac);
-    const use = Math.min(aM, cap);
-    const remaining = maxGfa - legal;
-    if (remaining <= 0.5) break;
-    legal += Math.min(use, remaining);
-    practical += Math.min(Math.min(pM, cap), remaining);
-    slices.push({
-      z0: i === 0 ? 0 : tops[i - 1],
-      z1: tops[i],
-      area: f.multi(area),
-      areaM2: aM,
-      practical: f.multi(prac),
-      practicalM2: pM,
-      plateWidthM: plateWidth(area),
-    });
+    floorSlices.push(area);
+    floorAreas.push(aM);
   }
+  const useOsr = !off.has('osr');
+  const useBc = !off.has('open-space-bc');
+  const cap = solveFootprintCap(t, ctx.plotAreaM2, floorAreas, maxGfa, useOsr, useBc);
+  const slices: EnvelopeSlice[] = [];
+  const pracAreas: number[] = [];
+  let legal = 0;
+  let practical = 0;
+  const minW = off.has('plate-width') ? 0 : s.minPlateWidthM;
+  for (let i = 0; i < floorSlices.length; i++) {
+    const area = floorSlices[i];
+    const aM = floorAreas[i];
+    const remLegal = maxGfa - legal;
+    const remPrac = maxGfa - practical;
+    if (remLegal <= 0.5 && remPrac <= 0.5) break;
+    const prac = minW > 0 ? clean(opening(area, minW)) : area;
+    const pM = Math.min(areaM2(prac), aM);
+    pracAreas.push(pM);
+    if (remLegal > 0.5) {
+      legal += Math.min(Math.min(aM, cap), remLegal);
+      slices.push({
+        z0: i === 0 ? 0 : tops[i - 1],
+        z1: tops[i],
+        area: f.multi(area),
+        areaM2: aM,
+        practical: f.multi(prac),
+        practicalM2: pM,
+        plateWidthM: plateWidth(area),
+      });
+    }
+    if (remPrac > 0.5) {
+      practical += Math.min(Math.min(pM, cap), remPrac);
+    }
+  }
+  // If OSR bound the legal cap below the BC cap and practical GFA hasn't hit maxGfa, solve the
+  // practical-only OSR fixed point so unbuildable sliver floors never penalise practical yield.
+  const upperCap = useBc ? Math.max(0, ctx.plotAreaM2 * (1 - bcOpenSpacePct(t) / 100)) : ctx.plotAreaM2;
+  if (useOsr && cap < upperCap - 1e-6 && maxGfa - practical > 0.5) {
+    const capPrac = solveFootprintCap(t, ctx.plotAreaM2, pracAreas, maxGfa, useOsr, useBc);
+    if (capPrac > cap + 1e-6) {
+      let pTotal = 0;
+      for (let i = 0; i < pracAreas.length; i++) {
+        const rem = maxGfa - pTotal;
+        if (rem <= 0.5) break;
+        pTotal += Math.min(Math.min(pracAreas[i], capPrac), rem);
+      }
+      practical = Math.max(practical, pTotal);
+    }
+  }
+  practical = Math.min(practical, legal);
   if (!access.allowed) {
     legal = 0;
     practical = 0;
   }
   // legal height ceiling: top of the highest floor the shape rules still allow (independent of the FAR cap)
-  let ceiling = 0;
-  for (let i = 0; i < raw.length; i++) {
-    const a = regime === 'highrise' ? areaM2(intersect(raw[i], groundFp)) : areaM2(raw[i]);
-    if (a >= 1) ceiling = tops[i];
-    else break;
-  }
+  const ceiling = floorAreas.length ? tops[floorAreas.length - 1] : 0;
   // the taller volume the shape rules still allow once FAR has stopped the full-plate stack:
   // a few outlines up to the ceiling, drawn as a whisper-light wireframe
   const capOutlines: { z: number; area: MultiPolygon }[] = [];
@@ -477,7 +538,6 @@ function buildWaterfall(
     steps[i].delta = steps[i].gfaAfter - steps[i - 1].gfaAfter;
   }
   if (maxDrop > 0.5) steps[bindIdx].binding = true;
-  void bcOpenSpacePct;
   return steps;
 }
 

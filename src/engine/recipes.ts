@@ -300,9 +300,18 @@ function unitsFor(env: RecipeEnv, useArea: number): number {
 
 /** Use-area cap from the zoning use test (hotel rooms, office/retail m²). */
 function useCap(env: RecipeEnv): { cap: number; reason?: string } {
-  const row = Math.max(0, ...env.ctx.roadEdges.map((e) => e.road.rowWidth));
-  const fr = Math.max(0, ...frontageByRoad(env.ctx).values());
   if (env.type === 'condo') return { cap: Infinity };
+  const frByRoad = frontageByRoad(env.ctx);
+  let row = 0;
+  let fr = 0;
+  for (const e of env.ctx.roadEdges) {
+    const w = e.widthUsed;
+    const len = frByRoad.get(e.road.id) ?? 0;
+    if (w > row || (w === row && len > fr)) {
+      row = w;
+      fr = len;
+    }
+  }
   if (env.type === 'hotel') {
     const t = useTest('hotel', 81, row, fr, env.stationM);
     if (t.ok) return { cap: Infinity };
@@ -749,8 +758,9 @@ function shrinkTo(fp: P64, target: number, minW: number): P64 {
   if (areaM2(fp) <= target) return fp;
   let lo = 0;
   let hi = 40;
+  while (hi < 640 && areaM2(clean(opening(offset(fp, -hi, JoinType.Miter), minW))) > target) hi *= 2;
   let best = newPaths();
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 20; i++) {
     const m = (lo + hi) / 2;
     const c = clean(opening(offset(fp, -m, JoinType.Miter), minW));
     if (areaM2(c) <= target) {
@@ -767,13 +777,39 @@ export function lowriseBlockRecipe(env: RecipeEnv): Concept {
   if (!top) return concept(env, 'lowrise-block', 'Low-Rise Single Block', null, 'No buildable area under 23 m');
   const n = Math.min(env.ord.raw.length, tops.length);
   const H = tops[n - 1];
-  let fp = clean(opening(top, env.s.minPlateWidthM));
-  if (areaM2(fp) < 50) return concept(env, 'lowrise-block', 'Low-Rise Single Block', null, `No floor plate ≥ ${env.s.minPlateWidthM} m wide fits`);
+  const baseFp = clean(opening(top, env.s.minPlateWidthM));
+  if (areaM2(baseFp) < 50) return concept(env, 'lowrise-block', 'Low-Rise Single Block', null, `No floor plate ≥ ${env.s.minPlateWidthM} m wide fits`);
   // permeable budget: footprint ≤ cap, and ≥ 50% of open space permeable leaves room for surface parking
-  const capArea = Math.min(lowFootprintCap(env, Math.min(env.farTotal, ORD_MAX), areaM2(fp)), ORD_MAX / n, env.farTotal / n);
-  fp = shrinkTo(fp, capArea, env.s.minPlateWidthM);
+  const capArea = Math.min(lowFootprintCap(env, Math.min(env.farTotal, ORD_MAX), areaM2(baseFp)), ORD_MAX / n, env.farTotal / n);
+  const fp = shrinkTo(baseFp, capArea, env.s.minPlateWidthM);
   if (areaM2(fp) < 50) return concept(env, 'lowrise-block', 'Low-Rise Single Block', null, 'Open-space cap leaves no practical plate');
-  return buildLow(env, [{ fp, floors: n, H }], 'lowrise-block', 'Low-Rise Single Block');
+  let best = buildLow(env, [{ fp, floors: n, H }], 'lowrise-block', 'Low-Rise Single Block');
+  // When a zoning use cap (e.g. 80 hotel rooms, 5,000 m² retail) is tighter than ORD_MAX, a full
+  // capArea plate can waste a whole floor to rounding (floor(cap / A)). Try floor-matched plates.
+  const uCap = useCap(env).cap;
+  if (Number.isFinite(uCap) && uCap < ORD_MAX && areaM2(fp) * n > uCap) {
+    const use = useOf(env.type);
+    const score = (c: Concept) => {
+      if (c.status !== 'ok' || !c.schedule) return -1;
+      const okPark = c.schedule.parkingProvided >= c.schedule.parkingRequired ? 1 : 0;
+      const uArea = c.schedule.gfaByUse[use] ?? 0;
+      return okPark * 1e9 + uArea * 1e3 + c.schedule.gfaTotal;
+    };
+    let bestScore = score(best);
+    for (let m = 1; m <= n; m++) {
+      const target = Math.min(capArea, uCap / m - 0.5);
+      if (target < 50 || target >= areaM2(fp) - 1) continue;
+      const candFp = shrinkTo(baseFp, target, env.s.minPlateWidthM);
+      if (areaM2(candFp) < 50) continue;
+      const cand = buildLow(env, [{ fp: candFp, floors: n, H }], 'lowrise-block', 'Low-Rise Single Block');
+      const sc = score(cand);
+      if (sc > bestScore + 1) {
+        best = cand;
+        bestScore = sc;
+      }
+    }
+  }
+  return best;
 }
 
 export function lowriseClusterRecipe(env: RecipeEnv): Concept {
@@ -785,54 +821,62 @@ export function lowriseClusterRecipe(env: RecipeEnv): Concept {
   const nLow = tops.filter((z) => z <= 9 + 1e-9).length;
   const tries = [nFull, ...(nLow > 0 && nLow < nFull ? [nLow] : [])];
   let lastGap = 6;
+  let lastReason: string | undefined;
   for (const n of tries) {
     const c = clusterAt(env, n, tops[n - 1]);
     if (c.ok) return c.ok;
     lastGap = c.gap;
+    if (c.reason) lastReason = c.reason;
   }
-  return concept(env, 'lowrise-cluster', name, null, `Plot too small to split into two blocks ≥ ${env.s.minPlateWidthM} m wide with a ${lastGap} m gap`);
+  return concept(env, 'lowrise-cluster', name, null, lastReason ?? `Plot too small to split into two blocks ≥ ${env.s.minPlateWidthM} m wide with a ${lastGap} m gap`);
 }
 
-function clusterAt(env: RecipeEnv, n: number, H: number): { ok: Concept | null; gap: number } {
+function clusterAt(env: RecipeEnv, n: number, H: number): { ok: Concept | null; gap: number; reason?: string } {
   const name = 'Low-Rise Split Cluster';
   const top = env.ord.raw[n - 1];
   const gap = buildingSpacingM(H, H) + 0.1;
   const base = clean(opening(top, env.s.minPlateWidthM));
   const capArea = Math.min(lowFootprintCap(env, env.farTotal, areaM2(base)), env.farTotal / n);
   let bestC: Concept | null = null;
+  let singleBlockReason: string | undefined;
   for (const ax of axes(env.ctx)) {
     const [ulo, uhi] = extent(env, base, ax.u);
     const len = uhi - ulo;
     const total = Math.min(areaM2(base), capArea) * n;
-    const N = Math.max(2, Math.ceil(total / ORD_MAX));
-    if (len < N * env.s.minPlateWidthM + (N - 1) * gap) continue;
-    let cut = base;
-    for (let i = 1; i < N; i++) {
-      const uc = ulo + (len * i) / N;
-      cut = difference(cut, env.ctx.frame.ringPaths(orect([0, 0], ax, uc - gap / 2, uc + gap / 2, -1e5, 1e5)));
+    const maxFit = Math.floor((len + gap) / (env.s.minPlateWidthM + gap));
+    if (maxFit < 2) continue;
+    const nStart = Math.min(maxFit, Math.max(2, Math.ceil(total / ORD_MAX)));
+    for (let N = nStart; N >= 2; N--) {
+      let cut = base;
+      for (let i = 1; i < N; i++) {
+        const uc = ulo + (len * i) / N;
+        cut = difference(cut, env.ctx.frame.ringPaths(orect([0, 0], ax, uc - gap / 2, uc + gap / 2, -1e5, 1e5)));
+      }
+      const parts = env.ctx.frame.multi(clean(opening(cut, env.s.minPlateWidthM), 50)).map((p) => env.ctx.frame.polygonPaths(p));
+      if (parts.length < 2) continue;
+      const sumA = parts.reduce((s, p) => s + areaM2(p), 0);
+      const scale = Math.min(1, capArea / sumA);
+      const blocks: LowBlock[] = parts.map((p) => {
+        const target = Math.min(areaM2(p) * scale, ORD_MAX / n);
+        return { fp: shrinkTo(p, target, env.s.minPlateWidthM), floors: n, H };
+      }).filter((b) => areaM2(b.fp) >= 50 && zMax(env, b.fp, 'ordinary', H, H) >= H - 1e-6); // every block must sit inside the envelope at full height
+      // concave plots can leave pieces closer than the gap: keep the larger of any too-close pair
+      blocks.sort((a, b) => areaM2(b.fp) - areaM2(a.fp));
+      const kept: LowBlock[] = [];
+      for (const b of blocks) {
+        const grow = offset(b.fp, gap / 2 - 0.05, JoinType.Miter);
+        if (kept.every((k) => areaM2(intersect(grow, offset(k.fp, gap / 2 - 0.05, JoinType.Miter))) < 0.01)) kept.push(b);
+      }
+      blocks.length = 0;
+      blocks.push(...kept);
+      if (blocks.length < 2) continue;
+      const c = buildLow(env, blocks, 'lowrise-cluster', name, n < 8 && H <= 9 ? 'Blocks kept ≤ 9 m so a 4 m gap is enough (MR 55 §48)' : undefined);
+      if (c.status === 'ok' && (!bestC || (c.schedule!.gfaTotal > (bestC.schedule?.gfaTotal ?? 0)))) bestC = c;
+      else if (c.status !== 'ok' && c.reason) singleBlockReason = c.reason;
+      if (blocks.length >= N) break; // full strip count fit cleanly on this axis
     }
-    const parts = env.ctx.frame.multi(clean(opening(cut, env.s.minPlateWidthM), 50)).map((p) => env.ctx.frame.polygonPaths(p));
-    if (parts.length < 2) continue;
-    const sumA = parts.reduce((s, p) => s + areaM2(p), 0);
-    const scale = Math.min(1, capArea / sumA);
-    const blocks: LowBlock[] = parts.map((p) => {
-      const target = Math.min(areaM2(p) * scale, ORD_MAX / n);
-      return { fp: shrinkTo(p, target, env.s.minPlateWidthM), floors: n, H };
-    }).filter((b) => areaM2(b.fp) >= 50 && zMax(env, b.fp, 'ordinary', H, H) >= H - 1e-6); // every block must sit inside the envelope at full height
-    // concave plots can leave pieces closer than the gap: keep the larger of any too-close pair
-    blocks.sort((a, b) => areaM2(b.fp) - areaM2(a.fp));
-    const kept: LowBlock[] = [];
-    for (const b of blocks) {
-      const grow = offset(b.fp, gap / 2 - 0.05, JoinType.Miter);
-      if (kept.every((k) => areaM2(intersect(grow, offset(k.fp, gap / 2 - 0.05, JoinType.Miter))) < 0.01)) kept.push(b);
-    }
-    blocks.length = 0;
-    blocks.push(...kept);
-    if (blocks.length < 2) continue;
-    const c = buildLow(env, blocks, 'lowrise-cluster', name, n < 8 && H <= 9 ? 'Blocks kept ≤ 9 m so a 4 m gap is enough (MR 55 §48)' : undefined);
-    if (c.status === 'ok' && (!bestC || (c.schedule!.gfaTotal > (bestC.schedule?.gfaTotal ?? 0)))) bestC = c;
   }
-  return { ok: bestC, gap };
+  return { ok: bestC, gap, reason: singleBlockReason };
 }
 
 // ---------------------------------------------------------------------------
@@ -847,18 +891,26 @@ export function courtyardRecipe(env: RecipeEnv, name = 'Courtyard Mid-Rise'): Co
   const H = tops[n - 1];
   const minW = Math.max(12, env.s.minPlateWidthM);
   const fp0 = clean(opening(env.ord.raw[n - 1], minW));
-  if (areaM2(fp0) < 300) return concept(env, id, name, null, `No plate wide enough for a courtyard with ${minW} m arms`);
-  const capArea = Math.min(lowFootprintCap(env, Math.min(env.farTotal, ORD_MAX), areaM2(fp0)), ORD_MAX / n, env.farTotal / n);
+  const fp0A = areaM2(fp0);
+  if (fp0A < 300) return concept(env, id, name, null, `No plate wide enough for a courtyard with ${minW} m arms`);
+  const capArea = Math.min(lowFootprintCap(env, Math.min(env.farTotal, ORD_MAX), fp0A), ORD_MAX / n, env.farTotal / n);
   // the court must be at least the facing-wall spacing wide (MR 55 §48), and never under 8 m
   const courtMin = Math.max(8, buildingSpacingM(H, H) + 0.1);
   const f = env.ctx.frame;
   const o: Vec2 = [0, 0];
   let best = null as { fp: P64; shape: 'U' | 'L' } | null;
+  const outerScales = [1, 0.85, 0.72];
+  if (fp0A > capArea * 2.2) {
+    const s1 = Math.min(0.65, (capArea * 2.1) / fp0A);
+    const s2 = Math.min(s1 * 0.75, (capArea * 1.55) / fp0A);
+    if (s1 > 0.05) outerScales.push(s1);
+    if (s2 > 0.05) outerScales.push(s2);
+  }
   // U first (court open to the road between two arms), then an L around a corner court on tight plots
   for (const shape of ['U', 'L+', 'L-'] as const) {
     for (const ax of axes(env.ctx)) {
-      for (const outerScale of [1, 0.85, 0.72]) {
-        const outer = outerScale === 1 ? fp0 : shrinkTo(fp0, areaM2(fp0) * outerScale, minW);
+      for (const outerScale of outerScales) {
+        const outer = outerScale === 1 ? fp0 : shrinkTo(fp0, fp0A * outerScale, minW);
         if (areaM2(outer) < 300) continue;
         const [vlo, vhi] = extent(env, outer, ax.v);
         const [ulo, uhi] = extent(env, outer, ax.u);
