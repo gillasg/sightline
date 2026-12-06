@@ -161,16 +161,19 @@ export function Accordion({
   open,
   onToggle,
   testId,
+  defaultOpen = false,
   children,
 }: {
   label: string;
   meta?: ReactNode;
   open?: boolean;
+  /** Initial state when uncontrolled. */
+  defaultOpen?: boolean;
   onToggle?: (open: boolean) => void;
   testId?: string;
   children: ReactNode;
 }) {
-  const [innerOpen, setInnerOpen] = useState(false);
+  const [innerOpen, setInnerOpen] = useState(defaultOpen);
   const isOpen = open ?? innerOpen;
   const toggle = () => {
     const next = !isOpen;

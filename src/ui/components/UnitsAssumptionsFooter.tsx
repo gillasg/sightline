@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import type { Settings } from '../../contracts/engine';
+import type { EngineResult, Settings } from '../../contracts/engine';
 import { useApp } from '../../app/store';
 import { Y10 } from '../../law/zones';
 import { rainTankM3 } from '../../law/numbers';
@@ -44,11 +44,26 @@ function NumberSetting({
 }
 
 /**
+ * What caps the winning envelope when FAR is not the tightest limit (so a FAR bonus cannot
+ * add floors), in plain words; null when FAR binds.
+ */
+export function growthLimit(result: EngineResult): string | null {
+  const env = result.envelopes[result.winner];
+  if (!env.allowed || env.maxGfaLegal >= result.farCap.total - 1) return null;
+  if (result.winner === 'ordinary' && env.maxGfaLegal >= 9990) return 'the ordinary-building 10,000 m² cap';
+  if (result.winner === 'highrise' && result.notices.some((n) => n.code === 'highrise.capped') && env.maxGfaLegal >= 29990)
+    return 'the 30,000 m² high-rise cap (road under 18 m)';
+  if (result.winner === 'ordinary') return 'the 23 m ordinary height limit, setbacks and the 2:1 sky plane';
+  return 'the 2:1 sky plane, setbacks and clearances';
+}
+
+/**
  * Quiet footer disclosure inside the right inspector for area units, floor-height
  * assumptions, rainwater FAR bonus, and live legal interpretation switches.
  */
-export function UnitsAssumptionsFooter() {
-  const [open, setOpen] = useState(false);
+export function UnitsAssumptionsFooter({ defaultOpen = false, label = 'Units & assumptions' }: { defaultOpen?: boolean; label?: string } = {}) {
+  const [open, setOpen] = useState(defaultOpen);
+  const presetId = useApp((s) => s.presetId);
   const settings = useApp((s) => s.settings);
   const setSettings = useApp((s) => s.setSettings);
   const setAreaUnit = useApp((s) => s.setAreaUnit);
@@ -56,6 +71,7 @@ export function UnitsAssumptionsFooter() {
   const switches = switchQuestions();
   const update = (patch: Partial<Settings>) => setSettings(patch);
   const tank = result ? rainTankM3(settings.rainBonusPct, result.plotAreaM2) : 0;
+  const why = result ? growthLimit(result) : null;
 
   return (
     <div className="mt-4 border-t border-hairline/80 pt-2.5">
@@ -65,7 +81,7 @@ export function UnitsAssumptionsFooter() {
         onClick={() => setOpen((v) => !v)}
         className="sl-focus flex w-full items-center justify-between py-1 text-[10.5px] text-ink-2 transition-colors hover:text-ink"
       >
-        <span>Units &amp; assumptions</span>
+        <span>{label}</span>
         <span className="num text-[10px] text-ink-2/80">
           {settings.areaUnit === 'm2' ? 'm²' : settings.areaUnit === 'sqwah' ? 'sq wah' : 'sq ft'}
           {settings.rainBonusPct > 0 ? ` · +${settings.rainBonusPct}% FAR` : ''}
@@ -146,6 +162,12 @@ export function UnitsAssumptionsFooter() {
                 value={formatAreaPair(result.farCap.total, result.farCap.base, settings.areaUnit)}
               />
               <KeyValue label="Required tank" value={formatVolume(tank)} />
+              {why ? (
+                <p data-testid="far-not-binding" className="rounded-[4px] bg-flag/[0.07] px-2 py-1.5 text-[10px] leading-snug text-flag">
+                  Currently limited by {why} rather than FAR, so {settings.rainBonusPct > 0 ? 'the bonus adds no floors here' : 'a FAR bonus would add no floors here'}.
+                  {presetId !== 'soi26' ? ' Try a larger plot on a wider road (or the Soi 26 example) to see extra FAR add floors.' : ''}
+                </p>
+              ) : null}
               <p className="text-[9.5px] leading-snug text-ink-2">
                 {plain(RULE_BY_ID['far-bonus-rain'].summary)}
               </p>

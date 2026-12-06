@@ -34,7 +34,7 @@ import { SectionLayer, type SectionCut3D } from './sectionLayer';
 import { SiteExtrasLayer, type StationPin } from './siteExtrasLayer';
 import { nearestHandle, HANDLE_HIT_RADIUS_PX } from './handles';
 import { SpotlightLayer } from './spotlightLayer';
-import { pickBuilding } from './pick';
+import { buildingBoxes, rayPickBuilding, type BuildingBox } from './pick';
 import type { TunedView } from './conceptLayer';
 import { StudioComposer } from './postprocessing';
 import { extrudePolygons, lineSegmentsGeometry, multiPolygonContourSegments } from './geometry';
@@ -154,6 +154,8 @@ class ViewerImpl implements Viewer {
   private sunAbove = false;
 
   private buildings: ContextBuilding[] = [];
+  /** 2D boxes of `buildings` for the analytic pick (no triangle raycast on the city mesh). */
+  private buildingBoxes: BuildingBox[] = [];
   private roads: ContextRoad[] = [];
   private plotRing: Ring | null = null;
   private roadEdgeIndices: number[] = [];
@@ -435,6 +437,7 @@ class ViewerImpl implements Viewer {
   setContext(buildings: ContextBuilding[], roads: { centreline: Vec2[]; width: number; name?: string }[]): void {
     if (this.disposed) return;
     this.buildings = buildings ?? [];
+    this.buildingBoxes = buildingBoxes(this.buildings);
     this.roads = (roads ?? []).map((r) => ({ centreline: r.centreline, width: r.width, name: r.name }));
     this.rebuildContext();
     this.refreshGhosts();
@@ -1140,9 +1143,11 @@ class ViewerImpl implements Viewer {
     }
 
     // A click (not a drag) picks a cutaway/pin, or in explicit Pick mode selects a neighbor building.
-    if (down && down.id === e.pointerId && !cancelled && performance.now() - down.time < 650) {
+    // Pick mode is forgiving (10 px, 2.5 s) so a deliberate click is never dropped.
+    const pick = this.view.tool === 'pick';
+    if (down && down.id === e.pointerId && !cancelled && performance.now() - down.time < (pick ? 2500 : 650)) {
       const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-      if (dist <= 5) this.pickAt(e);
+      if (dist <= (pick ? 10 : 5)) this.pickAt(e);
     }
   }
 
@@ -1164,22 +1169,27 @@ class ViewerImpl implements Viewer {
     }
   }
 
+  /**
+   * The context building under the pointer, found analytically (box slab test, then exact
+   * roof / wall hits) instead of raycasting the merged city mesh, which took 0.5–1.5 s per
+   * call. Only the small proposed massing / envelope are raycast, as occluders.
+   */
   private raycastContextBuilding(e: PointerEvent): ContextBuilding | null {
     const camera = this.activeCamera();
     camera.updateMatrixWorld();
     this.raycaster.setFromCamera(this.ndc(e), camera);
+    const { origin: O, direction: D } = this.raycaster.ray;
+    // THREE frame (x, y up, z = -north) → WORLD (x east, y north, z up); an isometry, so t is shared
+    const o: [number, number, number] = [O.x + this.focus.x, -O.z + this.focus.y, O.y];
+    const d: [number, number, number] = [D.x, -D.z, D.y];
     const occluders: THREE.Object3D[] = [];
-    if (this.context) occluders.push(this.context.group);
     if (this.conceptLayer.group.visible) occluders.push(this.conceptLayer.group);
     if (this.envelopeLayer.group.visible) occluders.push(this.envelopeLayer.group);
-    const hits = this.raycaster
-      .intersectObjects(occluders, true)
-      .filter((h) => (h.object as THREE.Mesh).isMesh && h.object.visible);
-    const first = hits[0];
-    if (!first || first.object.name !== 'context-buildings') return null;
-    const p = first.point;
-    const world: Vec2 = [p.x + this.focus.x, -p.z + this.focus.y];
-    return pickBuilding(this.buildings, world, p.y, this.ghostIds);
+    const block = occluders.length
+      ? this.raycaster.intersectObjects(occluders, true).find((h) => (h.object as THREE.Mesh).isMesh && h.object.visible)
+      : undefined;
+    const hit = rayPickBuilding(this.buildingBoxes, o, d, this.ghostIds, block?.distance ?? Infinity);
+    return hit?.building ?? null;
   }
 
   private hoverBuildingAt(e: PointerEvent): void {

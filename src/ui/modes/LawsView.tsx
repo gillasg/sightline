@@ -191,14 +191,17 @@ export function LawsView() {
                           </div>
                         </div>
 
-                        {app ? (
+                        {/* the live value often IS the summary's first sentence: show each text once */}
+                        {app && !repeats(def.summary, app.value) ? (
                           <div className="num mt-1 text-[10.5px] font-medium text-ink">
                             {plain(app.value)}
                           </div>
                         ) : null}
 
                         <p className="mt-1 text-[11.5px] leading-relaxed text-ink">{plain(def.summary)}</p>
-                        <p className="mt-1 text-[11px] leading-relaxed text-ink-2">{plain(def.detail)}</p>
+                        {def.detail && !repeats(def.summary, def.detail) ? (
+                          <p className="mt-1 text-[11px] leading-relaxed text-ink-2">{plain(def.detail)}</p>
+                        ) : null}
 
                         {def.clauses.length > 0 ? (
                           <div className="mt-2.5 space-y-1.5 rounded-[6px] border border-hairline/70 bg-paper/45 px-2.5 py-2">
@@ -269,4 +272,11 @@ export function LawsView() {
       </div>
     </aside>
   );
+}
+
+/** True when `part` adds nothing to `whole` (same words, ignoring case, punctuation and spacing). */
+export function repeats(whole: string, part: string): boolean {
+  const norm = (t: string) => t.toLowerCase().replace(/[^\p{L}\p{N}≥≤%]+/gu, ' ').trim();
+  const p = norm(part);
+  return !p || norm(whole).includes(p);
 }

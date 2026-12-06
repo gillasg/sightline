@@ -60,6 +60,14 @@ export function siteMetaFor(site: SiteContext | null, presetId: PresetId): SiteM
   };
 }
 
+/** Short menu names for the starter examples (true to the fixture roads). */
+export const PRESET_SHORT: Record<PresetPlot['id'], string> = {
+  soi22: 'Soi 22',
+  'narrow-soi': 'Narrow 5 m Soi',
+  'corner-l': 'Corner L-Plot',
+  soi26: 'Soi 26 Widening',
+};
+
 export function presetName(presetId: PresetId): string {
   if (presetId === 'custom') return 'Drawn plot';
   return PRESETS.find((p) => p.id === presetId)?.name ?? presetId;

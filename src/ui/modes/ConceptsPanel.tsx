@@ -30,7 +30,7 @@ import {
   shortConceptName,
 } from '../format';
 import { BuildingFootprintNotice } from '../components/Notices';
-import { Accordion, EmptyHint, MoreDetails, SectionTitle } from '../components/Primitives';
+import { Accordion, EmptyHint, MoreDetails, SectionTitle, Segmented } from '../components/Primitives';
 import { StatuteLink } from '../components/StatuteLink';
 import { UnitsAssumptionsFooter } from '../components/UnitsAssumptionsFooter';
 
@@ -675,6 +675,7 @@ export function ConceptsPanel() {
   const setSectionOpen = useApp((s) => s.setSectionOpen);
   const concepts = result.concepts;
   const live = useLiveCheck(selectedId ?? 'tower');
+  const [tab, setTab] = useState<'overview' | 'details'>('overview');
 
   if (!concepts) {
     return <EmptyHint>Concept designs are still solving in the background.</EmptyHint>;
@@ -766,44 +767,57 @@ export function ConceptsPanel() {
         </div>
       </section>
 
-      <TunerAccordion key={selected.id} conceptId={selected.id} />
+      <Segmented
+        value={tab}
+        options={[
+          { value: 'overview', label: 'Overview' },
+          { value: 'details', label: 'Details & Rules' },
+        ]}
+        onChange={(v) => setTab(v as 'overview' | 'details')}
+        ariaLabel="Inspector section"
+        full
+        className="mb-3"
+      />
 
-      {selectedCheck ? (
-        <Checklist check={selectedCheck} concept={activeConcept} />
-      ) : (
-        <EmptyHint>Running independent compliance check…</EmptyHint>
-      )}
+      {tab === 'overview' ? (
+        <div data-testid="concept-tab-overview">
+          <TunerAccordion key={selected.id} conceptId={selected.id} />
 
-      <Accordion label="Floor-area split & schedule">
-        <FarSplit schedule={schedule} />
-        <AreaScheduleView schedule={schedule} plotAreaM2={result.plotAreaM2} />
-      </Accordion>
+          {selectedCheck ? (
+            <Checklist check={selectedCheck} concept={activeConcept} />
+          ) : (
+            <EmptyHint>Running independent compliance check…</EmptyHint>
+          )}
 
-      <Accordion
-        label="2:1 Section Cut"
-        meta="A–A′"
-        open={sectionOpen}
-        onToggle={setSectionOpen}
-      >
-        <Section />
-      </Accordion>
-
-      {unfit.length > 0 ? (
-        <Accordion label={`Other strategies (${unfit.length} don't fit)`}>
-          <div className="divide-y divide-hairline/70">
-            {unfit.map((c) => (
-              <div key={c.id} className="py-2 first:pt-0">
-                <div className="text-[11px] font-medium text-ink">{displayConceptName(c.name)}</div>
-                <div className="mt-0.5 text-[10px] leading-snug text-ink-2">
-                  {plain(c.reason ?? 'Could not fit a legal building on this plot.')}
-                </div>
+          {unfit.length > 0 ? (
+            <Accordion label={`Other strategies (${unfit.length} don't fit)`}>
+              <div className="divide-y divide-hairline/70">
+                {unfit.map((c) => (
+                  <div key={c.id} className="py-2 first:pt-0">
+                    <div className="text-[11px] font-medium text-ink">{displayConceptName(c.name)}</div>
+                    <div className="mt-0.5 text-[10px] leading-snug text-ink-2">
+                      {plain(c.reason ?? 'Could not fit a legal building on this plot.')}
+                    </div>
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        </Accordion>
-      ) : null}
+            </Accordion>
+          ) : null}
+        </div>
+      ) : (
+        <div data-testid="concept-tab-details">
+          <Accordion label="Floor-area split & schedule" defaultOpen>
+            <FarSplit schedule={schedule} />
+            <AreaScheduleView schedule={schedule} plotAreaM2={result.plotAreaM2} />
+          </Accordion>
 
-      <UnitsAssumptionsFooter />
+          <Accordion label="2:1 Section Cut" meta="A–A′" open={sectionOpen} onToggle={setSectionOpen}>
+            <Section />
+          </Accordion>
+
+          <UnitsAssumptionsFooter defaultOpen label="Units, FAR bonus & assumptions" />
+        </div>
+      )}
     </div>
   );
 }

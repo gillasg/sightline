@@ -4,7 +4,7 @@
  * failure pins from the checker.
  */
 import * as THREE from 'three';
-import type { CheckResult, Concept, ConceptKind, EngineResult, Prism, TuneViolation } from '../contracts/engine';
+import type { BuildingType, CheckResult, Concept, ConceptKind, EngineResult, Prism, TuneViolation } from '../contracts/engine';
 import type { RuleId } from '../contracts/rules';
 import type { Focus } from './frame';
 import {
@@ -139,14 +139,17 @@ export class ConceptLayer {
 
   private addDesign(concept: Concept, focus: Focus, materials: ViewMaterials, ghost: boolean): void {
     if (!concept.design) return;
-    const bodyMat = ghost ? materials.conceptGhost : materials.concept;
+    const type = designType(concept);
+    const bodyMat = ghost ? materials.conceptGhost : materials.skin[type];
     const floorPairs: Array<[THREE.Vector3, THREE.Vector3]> = [];
 
     for (const building of concept.design.buildings) {
+      const roofZ = Math.max(...building.prisms.map((p) => p.z1));
       for (const prism of building.prisms) {
-        this.addPrism(prism, focus, materials, ghost, bodyMat);
-        if (!ghost) this.addParapet(prism, building.prisms, focus, materials);
-        if (!ghost) this.addTerrace(prism, building.prisms, focus, materials);
+        this.addPrism(prism, focus, materials, ghost, bodyMat, type);
+        if (!ghost) this.addParapet(prism, building.prisms, focus, materials, type);
+        if (!ghost) this.addTerrace(prism, building.prisms, focus, materials, type);
+        if (!ghost && prism.z1 >= roofZ - 0.05) this.addCrown(prism, building.prisms, focus, materials, type);
         if (!ghost) {
           floorPairs.push(...floorLineSegments(prism.footprint.outer, focus, prism.z0, prism.z1, prism.floors, prism.footprint.holes));
         }
@@ -169,6 +172,7 @@ export class ConceptLayer {
     materials: ViewMaterials,
     ghost: boolean,
     bodyMat: THREE.Material,
+    type: BuildingType,
   ): void {
     const z0 = prism.z0;
     const z1 = prism.z1;
@@ -178,8 +182,16 @@ export class ConceptLayer {
     g.computeBoundingSphere();
     // floor phase for the procedural facade (slab bands land on the real floor lines)
     constantAttribute(g, 'aFloor', [z0, (z1 - z0) / Math.max(1, prism.floors)]);
-    // parking in cool pale stone-grey, lobby in pale stone, upper floors in warm architectural stone/basswood
-    const useMat = ghost ? bodyMat : prism.use === 'parking' ? materials.conceptParking : prism.use === 'lobby' ? materials.conceptLobby : materials.concept;
+    // each type has its own skin; lobby floors take the type's base, parking its screen, plant its crown
+    const useMat = ghost
+      ? bodyMat
+      : prism.use === 'parking'
+        ? materials.parkingSkin[type]
+        : prism.use === 'lobby'
+          ? materials.base[type]
+          : prism.use === 'plant'
+            ? materials.crown[type]
+            : materials.skin[type];
     const mesh = new THREE.Mesh(g, useMat);
     mesh.castShadow = !ghost;
     mesh.receiveShadow = !ghost;
@@ -197,7 +209,7 @@ export class ConceptLayer {
    * built edges rather than flat blocks. Skipped where the next prism up has the
    * same footprint (the wall would sit inside it).
    */
-  private addParapet(prism: Prism, all: Prism[], focus: Focus, materials: ViewMaterials): void {
+  private addParapet(prism: Prism, all: Prism[], focus: Focus, materials: ViewMaterials, type: BuildingType): void {
     const ringArea = (r: [number, number][] | Prism['footprint']['outer']) => {
       let a = 0;
       for (let i = 0; i < r.length; i++) {
@@ -213,7 +225,7 @@ export class ConceptLayer {
     const h = 0.9;
     const wall = extrudePolygons([{ outer: prism.footprint.outer, holes: [] }], focus, prism.z1, prism.z1 + h, { caps: false });
     if (!wall) return;
-    const mesh = new THREE.Mesh(wall, materials.parapet);
+    const mesh = new THREE.Mesh(wall, materials.parapet[type]);
     mesh.castShadow = true;
     mesh.renderOrder = 5;
     this.group.add(mesh);
@@ -226,31 +238,115 @@ export class ConceptLayer {
   }
 
   /**
-   * Podium roof left open around a tower shaft reads as a landscaped terrace
-   * (sage, like the permeable ground), so a slim tower on a podium is legible.
+   * Podium roof left open around a tower shaft reads as a landscaped terrace: a pale
+   * deck, sage planter strips along its edge and, for a hotel, a slate-teal lap pool.
    */
-  private addTerrace(prism: Prism, all: Prism[], focus: Focus, materials: ViewMaterials): void {
-    const area = (r: Prism['footprint']['outer']) => {
-      let a = 0;
-      for (let i = 0; i < r.length; i++) {
-        const p = r[i];
-        const q = r[(i + 1) % r.length];
-        a += p[0] * q[1] - q[0] * p[1];
-      }
-      return Math.abs(a) / 2;
-    };
-    const own = area(prism.footprint.outer);
+  private addTerrace(prism: Prism, all: Prism[], focus: Focus, materials: ViewMaterials, type: BuildingType): void {
+    const own = ringArea(prism.footprint.outer);
     const above = all.filter((o) => o !== prism && Math.abs(o.z0 - prism.z1) < 0.05);
     if (!above.length || prism.z1 < 3) return;
-    const upper = above.reduce((s, o) => s + area(o.footprint.outer), 0);
+    const upper = above.reduce((s, o) => s + ringArea(o.footprint.outer), 0);
     // only a podium carrying a clearly smaller shaft (under 75% of its plate)
     if (upper > own * 0.75) return;
-    const g = planarGeometry([prism.footprint], focus, prism.z1 + 0.05);
+    const z = prism.z1 + 0.05;
+    const deck = planarGeometry([prism.footprint], focus, z);
+    if (deck) {
+      const mesh = new THREE.Mesh(deck, materials.terraceDeck);
+      mesh.receiveShadow = true;
+      mesh.renderOrder = 6;
+      this.group.add(mesh);
+    }
+    const ring = prism.footprint.outer as Vec2[];
+    const under = (p: Vec2) => above.some((o) => pointIn(p, o.footprint.outer as Vec2[]));
+    const strips: Polygon2[] = [];
+    const ccw = signedArea(ring) > 0;
+    for (let i = 0; i < ring.length; i++) {
+      const a = ring[i];
+      const b = ring[(i + 1) % ring.length];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (L < 6) continue;
+      const ux = (b[0] - a[0]) / L;
+      const uy = (b[1] - a[1]) / L;
+      const nx = ccw ? -uy : uy;
+      const ny = ccw ? ux : -ux;
+      // 1.2 m planter, 0.9 m in from the parapet, short of the corners
+      const q = (s: number, t: number): Vec2 => [a[0] + ux * s + nx * t, a[1] + uy * s + ny * t];
+      const quad = [q(1.5, 0.9), q(L - 1.5, 0.9), q(L - 1.5, 2.1), q(1.5, 2.1)];
+      if (quad.some(under) || !quad.every((p) => pointIn(p, ring))) continue;
+      strips.push({ outer: quad, holes: [] });
+    }
+    // hotel: one lap pool along the longest clear edge
+    let pool: Polygon2 | null = null;
+    if (type === 'hotel') {
+      let bestL = 0;
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i];
+        const b = ring[(i + 1) % ring.length];
+        const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        if (L < 16) continue;
+        const ux = (b[0] - a[0]) / L;
+        const uy = (b[1] - a[1]) / L;
+        const nx = ccw ? -uy : uy;
+        const ny = ccw ? ux : -ux;
+        const len = Math.min(25, L * 0.55);
+        const s0 = (L - len) / 2;
+        const q = (s: number, t: number): Vec2 => [a[0] + ux * s + nx * t, a[1] + uy * s + ny * t];
+        const quad = [q(s0, 3.2), q(s0 + len, 3.2), q(s0 + len, 6.4), q(s0, 6.4)];
+        const mid = q(s0 + len / 2, 4.8);
+        if ([...quad, mid].some(under) || !quad.every((p) => pointIn(p, ring))) continue;
+        if (len > bestL) {
+          bestL = len;
+          pool = { outer: quad, holes: [] };
+        }
+      }
+    }
+    const add = (polys: Polygon2[], mat: THREE.Material, dz: number) => {
+      if (!polys.length) return;
+      const g = planarGeometry(polys as never, focus, z + dz);
+      if (!g) return;
+      const m = new THREE.Mesh(g, mat);
+      m.receiveShadow = true;
+      m.renderOrder = 6;
+      this.group.add(m);
+    };
+    add(strips, materials.planter, 0.02);
+    if (pool) add([pool], materials.pool, 0.03);
+  }
+
+  /**
+   * Mechanical screen on the main roof: a set-back crown box (about 30% of the plate,
+   * 3 m tall) in the type's crown material. Skipped on small or irregular roofs where
+   * the inset would not stay inside the plate.
+   */
+  private addCrown(prism: Prism, all: Prism[], focus: Focus, materials: ViewMaterials, type: BuildingType): void {
+    if (prism.use === 'plant' || prism.z1 < 9) return;
+    if (all.some((o) => o !== prism && o.z0 >= prism.z1 - 0.05)) return;
+    const ring = prism.footprint.outer as Vec2[];
+    const area = ringArea(ring);
+    if (area < 220) return;
+    let cx = 0;
+    let cy = 0;
+    for (const p of ring) {
+      cx += p[0];
+      cy += p[1];
+    }
+    cx /= ring.length;
+    cy /= ring.length;
+    const k = Math.min(0.55, Math.sqrt(Math.min(0.3 * area, 260) / area));
+    const inset = ring.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k] as Vec2);
+    if (!pointIn([cx, cy], ring) || !inset.every((p) => pointIn(p, ring))) return;
+    const g = extrudePolygons([{ outer: inset, holes: [] }], focus, prism.z1, prism.z1 + 3);
     if (!g) return;
-    const mesh = new THREE.Mesh(g, materials.site.permeable ?? materials.site.paved);
+    constantAttribute(g, 'aFloor', [prism.z1, 3]);
+    const mesh = new THREE.Mesh(g, materials.crown[type]);
+    mesh.castShadow = true;
     mesh.receiveShadow = true;
-    mesh.renderOrder = 6;
+    mesh.renderOrder = 5;
     this.group.add(mesh);
+    const edges = new THREE.EdgesGeometry(g, 30);
+    const lines = new THREE.LineSegments(edges, materials.conceptEdge);
+    lines.renderOrder = 7;
+    this.group.add(lines);
   }
 
   private addPins(check: CheckResult | null, focus: Focus, materials: ViewMaterials): void {
@@ -279,4 +375,39 @@ export class ConceptLayer {
     this.clear();
     this.group.removeFromParent();
   }
+}
+
+type Vec2 = [number, number];
+type Polygon2 = { outer: Vec2[]; holes: Vec2[][] };
+
+/** Building type of a design, from its use floors (lobby/parking/plant are shared). */
+function designType(concept: Concept): BuildingType {
+  for (const b of concept.design?.buildings ?? []) {
+    for (const p of b.prisms) {
+      if (p.use === 'residential') return 'condo';
+      if (p.use === 'hotel' || p.use === 'office' || p.use === 'retail') return p.use;
+    }
+  }
+  return 'condo';
+}
+
+function signedArea(r: ReadonlyArray<readonly [number, number]>): number {
+  let a = 0;
+  for (let i = 0; i < r.length; i++) {
+    const p = r[i];
+    const q = r[(i + 1) % r.length];
+    a += p[0] * q[1] - q[0] * p[1];
+  }
+  return a / 2;
+}
+const ringArea = (r: ReadonlyArray<readonly [number, number]>) => Math.abs(signedArea(r));
+
+function pointIn(p: Vec2, r: ReadonlyArray<readonly [number, number]>): boolean {
+  let inside = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i];
+    const [xj, yj] = r[j];
+    if (yi > p[1] !== yj > p[1] && p[0] < ((xj - xi) * (p[1] - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
 }

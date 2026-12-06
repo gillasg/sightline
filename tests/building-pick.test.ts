@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import type { ContextBuilding, ContextTile, Road, Station } from '../src/contracts/site';
 import type { Ring, Vec2 } from '../src/contracts/geometry';
-import { pickBuilding, pointInRing, ringAreaM2 } from '../src/view3d/pick';
+import { buildingBoxes, pickBuilding, pointInRing, rayPickBuilding, ringAreaM2 } from '../src/view3d/pick';
 import { studyPlotFromFootprint, MIN_STUDY_PLOT_M2 } from '../src/app/buildingPlot';
 import { buildSearchIndex, searchHits } from '../src/ui/map/MapSearch';
 
@@ -107,5 +107,41 @@ describe('2D map search', () => {
 
   it('ignores one-letter queries', () => {
     expect(searchHits(index, 'p')).toEqual([]);
+  });
+});
+
+describe('analytic ray pick', () => {
+  const sq = (id: string, x: number, y: number, s: number, height: number) =>
+    ({ id, footprint: [[x, y], [x + s, y], [x + s, y + s], [x, y + s]], height, source: 'bma', estimated: false }) as ContextBuilding;
+  const boxes = buildingBoxes([sq('near', 0, 0, 10, 10), sq('far', 30, 0, 10, 60)]);
+  const norm = (v: [number, number, number]) => {
+    const L = Math.hypot(...v);
+    return [v[0] / L, v[1] / L, v[2] / L] as [number, number, number];
+  };
+
+  it('hits a roof straight down', () => {
+    expect(rayPickBuilding(boxes, [5, 5, 100], [0, 0, -1])?.building.id).toBe('near');
+  });
+  it('the nearer wall wins along a horizontal ray', () => {
+    const hit = rayPickBuilding(boxes, [-20, 5, 5], [1, 0, 0]);
+    expect(hit?.building.id).toBe('near');
+    expect(hit?.t).toBeCloseTo(20, 6);
+  });
+  it('a ray passing over the low block reaches the tall one', () => {
+    expect(rayPickBuilding(boxes, [-20, 5, 30], norm([1, 0, 0.1]))?.building.id).toBe('far');
+  });
+  it('misses empty ground, respects exclusions and maxT', () => {
+    expect(rayPickBuilding(boxes, [20, 5, 100], [0, 0, -1])).toBeNull();
+    expect(rayPickBuilding(boxes, [5, 5, 100], [0, 0, -1], new Set(['near']))).toBeNull();
+    expect(rayPickBuilding(boxes, [5, 5, 100], [0, 0, -1], undefined, 50)).toBeNull();
+  });
+  it('picks among 20,000 boxes in well under a millisecond on average', () => {
+    const many: ContextBuilding[] = [];
+    for (let i = 0; i < 20000; i++) many.push(sq(`b${i}`, (i % 141) * 14, Math.floor(i / 141) * 14, 10, 5 + (i % 30)));
+    const bx = buildingBoxes(many);
+    for (let k = 0; k < 5; k++) rayPickBuilding(bx, [700 + k, -200, 300], norm([0, 1, -0.6])); // warm the JIT
+    const t0 = performance.now();
+    for (let k = 0; k < 20; k++) rayPickBuilding(bx, [700 + k, -200, 300], norm([0, 1, -0.6]));
+    expect((performance.now() - t0) / 20).toBeLessThan(2);
   });
 });

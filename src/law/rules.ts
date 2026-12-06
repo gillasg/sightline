@@ -144,7 +144,7 @@ export const RULES: RuleDef[] = [
     clauses: [{ short: 'Ord. 52(7)', full: `${ORD}, clause 52(7)`, th: 'ข้อบัญญัติ กทม. 2544 ข้อ 52(7)' }],
   },
   {
-    id: 'height-plane', title: 'Height plane (the sightline)', category: 'shape', isLaw: true, shapesEnvelope: true, step: 'height-plane',
+    id: 'height-plane', title: '2:1 Height plane', category: 'shape', isLaw: true, shapesEnvelope: true, step: 'height-plane',
     summary: 'Height at any point ≤ 2 × its distance to the far side of the road.',
     detail: 'Computed as a distance field from the far ROW line (planned line if widening applies), so curved roads give curved surfaces. Corner plots: default Ord. 49 nearest road (strict); switch to MR 55 ข้อ 45–46 wider road, with the narrower-road frontage ≤ 60 m (#37). Basements are never cut.',
     clauses: [

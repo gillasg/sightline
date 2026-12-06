@@ -4,7 +4,8 @@
  * reused across result rebuilds; only geometries are replaced.
  */
 import * as THREE from 'three';
-import { patchFacade, patchGroundAO } from './facade';
+import { patchFacade, patchGroundAO, type FacadeKind } from './facade';
+import type { BuildingType } from '../contracts/engine';
 
 export const COLORS = {
   paper: 0xece9e2, // bright warm-neutral architectural studio paper
@@ -30,6 +31,17 @@ export const COLORS = {
   basswood: 0xdfd4c3, // warm architectural stone/basswood: upper floors
   turf: 0xc5d1bb, // calm studio sage turf plane (no chunky polygon trees)
 } as const;
+
+/**
+ * The proposed building is the hero: each type gets its own palette against the calm
+ * alabaster context (skin = upper floors, base = lobby / shopfront podium).
+ */
+const TYPE_COLORS: Record<BuildingType, { skin: number; base: number; parking: number; crown: number; parapet: number }> = {
+  condo: { skin: 0xebe2d0, base: 0xcdbfa6, parking: 0xd2c8b6, crown: 0xd9cfbd, parapet: 0xe6dccb }, // travertine
+  hotel: { skin: 0xe2d1b0, base: 0x3d3731, parking: 0xcfc2a8, crown: 0x8a7a66, parapet: 0xddcba8 }, // champagne limestone, bronze
+  office: { skin: 0xa8b7c2, base: 0xc8d3da, parking: 0xbfc4c8, crown: 0x5f686f, parapet: 0xc9d0d5 }, // silver-blue glass, slate crown
+  retail: { skin: 0xcf9b7a, base: 0x2f2a26, parking: 0xd0b29a, crown: 0xc9a58a, parapet: 0xd6a888 }, // terracotta / sandstone
+};
 
 function hatchMaterial(base: number, line: number, spacing: number, opacity: number): THREE.ShaderMaterial {
   const m = new THREE.ShaderMaterial({
@@ -112,10 +124,16 @@ export class ViewMaterials {
   readonly handleFill: THREE.MeshBasicMaterial;
   readonly handleMidFill: THREE.MeshBasicMaterial;
   readonly handleEdge: THREE.MeshBasicMaterial;
-  readonly concept: THREE.MeshStandardMaterial;
-  readonly conceptParking: THREE.MeshStandardMaterial;
-  readonly conceptLobby: THREE.MeshStandardMaterial;
-  readonly parapet: THREE.MeshStandardMaterial;
+  /** Upper-floor skin, base (lobby / shopfront), parking screen and roof crown per building type. */
+  readonly skin: Record<BuildingType, THREE.MeshStandardMaterial>;
+  readonly base: Record<BuildingType, THREE.MeshStandardMaterial>;
+  readonly parkingSkin: Record<BuildingType, THREE.MeshStandardMaterial>;
+  readonly crown: Record<BuildingType, THREE.MeshStandardMaterial>;
+  readonly parapet: Record<BuildingType, THREE.MeshStandardMaterial>;
+  /** Podium terrace: pale deck, sage planter strips, slate-teal lap pool (hotel). */
+  readonly terraceDeck: THREE.MeshStandardMaterial;
+  readonly planter: THREE.MeshStandardMaterial;
+  readonly pool: THREE.MeshStandardMaterial;
   readonly roofDeck: THREE.MeshBasicMaterial;
   /** Plot-side ROW boundary (site-plan ink line). */
   readonly rowEdge: THREE.LineBasicMaterial;
@@ -221,21 +239,22 @@ export class ViewMaterials {
     this.handleFill = new THREE.MeshBasicMaterial({ color: COLORS.panel });
     this.handleMidFill = new THREE.MeshBasicMaterial({ color: COLORS.paper });
     this.handleEdge = new THREE.MeshBasicMaterial({ color: COLORS.ink });
-    this.concept = new THREE.MeshStandardMaterial({
-      color: COLORS.basswood,
-      roughness: 0.88,
-      metalness: 0,
-    });
-    this.conceptParking = new THREE.MeshStandardMaterial({
-      color: COLORS.parking,
-      roughness: 0.94,
-      metalness: 0,
-    });
-    this.conceptLobby = new THREE.MeshStandardMaterial({ color: COLORS.lobby, roughness: 0.92, metalness: 0 });
-    patchFacade(this.concept, 'glass');
-    patchFacade(this.conceptParking, 'louvre');
-    patchFacade(this.conceptLobby, 'lobby');
-    this.parapet = new THREE.MeshStandardMaterial({ color: COLORS.basswood, roughness: 0.88, metalness: 0, side: THREE.DoubleSide });
+    const std = (color: number, roughness: number, kind: FacadeKind | null, extra: THREE.MeshStandardMaterialParameters = {}) => {
+      const m = new THREE.MeshStandardMaterial({ color, roughness, metalness: 0, ...extra });
+      if (kind) patchFacade(m, kind);
+      return m;
+    };
+    const perType = (f: (t: BuildingType) => THREE.MeshStandardMaterial) =>
+      ({ condo: f('condo'), hotel: f('hotel'), office: f('office'), retail: f('retail') }) as Record<BuildingType, THREE.MeshStandardMaterial>;
+    const T = TYPE_COLORS;
+    this.skin = perType((t) => std(T[t].skin, t === 'office' ? 0.5 : 0.86, t));
+    this.base = perType((t) => std(T[t].base, 0.8, `${t}-base` as FacadeKind));
+    this.parkingSkin = perType((t) => std(T[t].parking, 0.94, 'louvre'));
+    this.crown = perType((t) => std(T[t].crown, 0.82, 'crown'));
+    this.parapet = perType((t) => std(T[t].parapet, 0.86, null, { side: THREE.DoubleSide }));
+    this.terraceDeck = std(0xe4dccd, 0.95, null, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    this.planter = std(0xa9b996, 1, null, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.pool = std(0x5f8a8c, 0.18, null, { metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.roofDeck = new THREE.MeshBasicMaterial({ color: COLORS.chalk, side: THREE.DoubleSide });
     this.roadAbut = new THREE.MeshStandardMaterial({ color: COLORS.roadAbut, roughness: 0.98, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     this.rowEdge = new THREE.LineBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.55 });
@@ -316,5 +335,6 @@ export class ViewMaterials {
       if (value instanceof THREE.Material) value.dispose();
     }
     for (const m of Object.values(this.site)) m.dispose();
+    for (const rec of [this.skin, this.base, this.parkingSkin, this.crown, this.parapet]) for (const m of Object.values(rec)) m.dispose();
   }
 }

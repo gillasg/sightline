@@ -1,9 +1,11 @@
 /**
  * Procedural architectural studio maquette articulation (zero external textures):
  *
- * - glass: crisp slab bands over clean recessed architectural glazing bays with fine mullions.
- * - louvre: parking podium screens as subtle horizontal slats over a clean ground-floor band.
- * - lobby: deeper recessed ground glazing.
+ * - one skin per building type, aligned to the real floor lines (aFloor):
+ *   condo travertine slabs over bronze glazing, hotel limestone fins over bronze ribbons,
+ *   office silver-blue curtain wall, retail terracotta with a glazed storefront base;
+ * - a matching base per type (stone podium, dark-framed lobby, glass lobby, shopfronts);
+ * - glazing gets a lower roughness than stone, so the sun picks out the glass.
  * - ground AO (context city): bright alabaster roofs (#f4f2ee) and warm-ivory walls (#e7e3dc)
  *   with a subtle ground-to-roof AO gradient so every neighbour reads cleanly.
  *
@@ -11,7 +13,11 @@
  */
 import * as THREE from 'three';
 
-export type FacadeKind = 'glass' | 'louvre' | 'lobby';
+/** Upper-floor skins per building type, their bases, and parking screens. */
+export type FacadeKind =
+  | 'condo' | 'hotel' | 'office' | 'retail'
+  | 'condo-base' | 'hotel-base' | 'office-base' | 'retail-base'
+  | 'louvre' | 'crown';
 
 const VERT_HEAD = /* glsl */ `
 attribute vec2 aFloor;
@@ -35,51 +41,158 @@ float slLine(float x, float period, float w) {
   float px = max(fwidth(d), 1e-4);
   return 1.0 - smoothstep(w - px, w + px, d);
 }
+// 1 inside [a, b] of each period (antialiased), e.g. a glazing band inside a floor
+float slBand(float x, float period, float a, float b) {
+  float t = fract(x / period) * period;
+  float px = max(fwidth(x), 1e-4);
+  return smoothstep(a - px, a + px, t) * (1.0 - smoothstep(b - px, b + px, t));
+}
 float slFade(float x, float period) {
   // fade the pattern away once a period shrinks under ~6 px
   return 1.0 - smoothstep(period / 6.0, period / 3.0, fwidth(x));
 }
+float slHash(float n) { return fract(sin(n * 12.9898) * 43758.5453); }
 `;
 
+const rgb = (hex: number) => {
+  const c = new THREE.Color(hex);
+  return `vec3(${c.r.toFixed(3)}, ${c.g.toFixed(3)}, ${c.b.toFixed(3)})`;
+};
+
+/**
+ * Each skin writes `slCol` (vertical faces only) and `slGlass` (0..1), which later
+ * lowers roughness so glazing catches the sun while stone and fins stay matte.
+ */
+function skin(kind: FacadeKind): string {
+  switch (kind) {
+    case 'condo':
+      // ivory travertine slab edges + recessed bronze-charcoal glazing + balcony shadow under each slab
+      return `
+  float slab = slBand(slZ, slH, 0.0, 0.38);
+  float shadow = slBand(slZ, slH, 0.38, 0.72) * 0.55;
+  float bay = slLine(slAlong, 3.3, 0.16);
+  float glz = (1.0 - slab) * (1.0 - bay) * slFadeZ;
+  vec3 glassC = mix(${rgb(0x2f2b27)}, ${rgb(0x5a554e)}, smoothstep(0.35, 1.0, slFz)) * (0.92 + 0.12 * slHash(floor(slAlong / 3.3) + floor(slZ / slH) * 7.0));
+  slCol = mix(diffuseColor.rgb, glassC, glz * 0.9);
+  slCol *= 1.0 - shadow * (1.0 - slab) * slFadeZ * 0.6;
+  slGlass = glz;`;
+    case 'hotel':
+      // champagne limestone vertical fins + dark bronze ribbon glazing between spandrels
+      return `
+  float fin = slLine(slAlong, 1.2, 0.17) * slFade(slAlong, 1.2);
+  float span = slBand(slZ, slH, 0.0, 0.62);
+  float glz = (1.0 - fin) * (1.0 - span) * slFadeZ;
+  vec3 glassC = mix(${rgb(0x2a231c)}, ${rgb(0x4d4134)}, smoothstep(0.3, 1.0, slFz));
+  slCol = mix(diffuseColor.rgb, glassC, glz * 0.92);
+  slCol = mix(slCol, diffuseColor.rgb * 1.06, fin * slFadeZ);
+  slCol *= 1.0 - slLine(slAlong + 0.17, 1.2, 0.05) * slFade(slAlong, 1.2) * 0.18;
+  slGlass = glz;`;
+    case 'office':
+      // silver-blue curtain wall, slender anodised mullions, spandrel line at each slab
+      return `
+  float mull = slLine(slAlong, 1.5, 0.045) * slFade(slAlong, 1.5);
+  float span = slBand(slZ, slH, 0.0, 0.85);
+  float spLine = slLine(slZ, slH, 0.05);
+  vec3 sky = mix(${rgb(0x6f8597)}, ${rgb(0xb9c8d4)}, smoothstep(0.0, 1.0, slFz)) * (0.94 + 0.1 * slHash(floor(slAlong / 1.5) * 3.0 + floor(slZ / slH)));
+  vec3 spanC = ${rgb(0x8e9aa4)};
+  slCol = mix(sky, spanC, span * slFadeZ);
+  slCol = mix(slCol, ${rgb(0xd4d9dd)}, max(mull, spLine * slFadeZ) * 0.85);
+  slCol = mix(diffuseColor.rgb, slCol, slFadeZ * 0.96 + 0.04);
+  slGlass = (1.0 - span) * (1.0 - mull) * slFadeZ;`;
+    case 'retail':
+      // terracotta / sandstone upper facade with punched, dark-framed windows; storefront below ~8 m
+      return `
+  float pier = 1.0 - slBand(slAlong, 4.2, 1.0, 3.2);
+  float sill = 1.0 - slBand(slZ, slH, 0.95, slH - 0.55);
+  float win = (1.0 - pier) * (1.0 - sill) * slFadeZ;
+  slCol = mix(diffuseColor.rgb, ${rgb(0x2e2925)}, win * 0.9);
+  slCol *= 1.0 - slLine(slZ, 0.6, 0.02) * slFade(slZ, 0.6) * 0.08 * (1.0 - win);
+  float store = 1.0 - smoothstep(7.6, 7.9, slY);
+  float sBay = slBand(slAlong, 6.0, 0.35, 5.65);
+  float fascia = slBand(slY, 1e4, 3.7, 4.6);
+  vec3 storeC = mix(${rgb(0x3b4148)}, ${rgb(0x8a979f)}, smoothstep(0.2, 3.6, slY));
+  vec3 storeCol = mix(${rgb(0x2a2623)}, storeC, sBay * (1.0 - fascia));
+  storeCol = mix(storeCol, ${rgb(0xe8dccb)}, fascia);
+  slCol = mix(slCol, storeCol, store);
+  slGlass = max(win, store * sBay * (1.0 - fascia));`;
+    case 'condo-base':
+      // deeper stone podium with coursing and recessed ground glazing
+      return `
+  float course = slLine(slY, 0.75, 0.025) * slFade(slY, 0.75);
+  float bay = slBand(slAlong, 4.5, 0.6, 3.9) * (1.0 - smoothstep(2.9, 3.1, slY));
+  slCol = diffuseColor.rgb * (1.0 - course * 0.14);
+  slCol = mix(slCol, ${rgb(0x3a352f)}, bay * 0.9);
+  slGlass = bay;`;
+    case 'hotel-base':
+      // grand dark-framed lobby: tall bronze-lit glass bays in a dark frame
+      return `
+  float bay = slBand(slAlong, 3.0, 0.22, 2.78) * slBand(slZ, 1e4, 0.25, max(slH - 0.6, 2.5));
+  vec3 glassC = mix(${rgb(0x5a4632)}, ${rgb(0x8e7558)}, smoothstep(0.0, 4.0, slZ));
+  slCol = mix(diffuseColor.rgb, glassC, bay);
+  slGlass = bay;`;
+    case 'office-base':
+      // bright double-height glass lobby, thin mullions every 3 m
+      return `
+  float mull = slLine(slAlong, 3.0, 0.05);
+  float transom = slLine(slZ, max(slH, 3.0), 0.06);
+  slCol = mix(${rgb(0xaebfca)}, ${rgb(0xe4ecf1)}, smoothstep(0.0, slH * 1.2, slZ));
+  slCol = mix(slCol, ${rgb(0x5f6870)}, max(mull, transom));
+  slGlass = 1.0 - max(mull, transom);`;
+    case 'retail-base':
+      return `
+  float sBay = slBand(slAlong, 6.0, 0.35, 5.65);
+  float fascia = slBand(slZ, 1e4, max(slH - 0.9, 2.4), slH);
+  slCol = mix(${rgb(0x2a2623)}, mix(${rgb(0x3b4148)}, ${rgb(0x8a979f)}, smoothstep(0.2, 3.6, slZ)), sBay * (1.0 - fascia));
+  slCol = mix(slCol, ${rgb(0xe8dccb)}, fascia);
+  slGlass = sBay * (1.0 - fascia);`;
+    case 'louvre':
+      return `
+  float slat = slLine(slY, 0.34, 0.045) * slFade(slY, 0.34);
+  slCol = diffuseColor.rgb * mix(1.0, 0.86, slat);`;
+    case 'crown':
+      return `
+  float rib = slLine(slAlong, 0.6, 0.06) * slFade(slAlong, 0.6);
+  slCol = diffuseColor.rgb * (1.0 - rib * 0.22);`;
+  }
+}
+
+const GLASS_ROUGH: Record<FacadeKind, number> = {
+  condo: 0.32, hotel: 0.3, office: 0.18, retail: 0.3,
+  'condo-base': 0.3, 'hotel-base': 0.28, 'office-base': 0.16, 'retail-base': 0.24,
+  louvre: 1, crown: 1,
+};
+
 function fragBody(kind: FacadeKind): string {
-  const common = /* glsl */ `
+  return /* glsl */ `
   float slVert = 1.0 - smoothstep(0.35, 0.6, abs(vWNormal.y));
   float slH = max(vFloor.y, 2.6);
   float slZ = vWPos.y - vFloor.x;
+  float slY = vWPos.y;
+  float slFz = fract(slZ / slH);
+  float slFadeZ = slFade(slZ, slH);
   float slAlong = abs(vWNormal.x) > abs(vWNormal.z) ? vWPos.z : vWPos.x;
-  `;
-  if (kind === 'louvre') {
-    return common + /* glsl */ `
-  float slat = slLine(vWPos.y, 0.34, 0.045) * slFade(vWPos.y, 0.34);
-  float base = (vFloor.x < 0.5 && vWPos.y < 3.1) ? 1.0 : 0.0;
   vec3 slCol = diffuseColor.rgb;
-  slCol *= mix(1.0, 0.9, slat);
-  slCol = mix(slCol, diffuseColor.rgb * vec3(0.72, 0.72, 0.71), base);
+  float slGlass = 0.0;
+  ${skin(kind)}
   diffuseColor.rgb = mix(diffuseColor.rgb, slCol, slVert);
-  `;
-  }
-  const tint = kind === 'lobby' ? 'vec3(0.66, 0.67, 0.68)' : 'vec3(0.78, 0.80, 0.81)';
-  return common + /* glsl */ `
-  float fade = slFade(slZ, slH);
-  float slab = slLine(slZ, slH, 0.22);
-  float mull = slLine(slAlong, 1.65, 0.032) * slFade(slAlong, 1.65);
-  float glass = (1.0 - slab) * fade;
-  vec3 slCol = diffuseColor.rgb;
-  slCol = mix(slCol, diffuseColor.rgb * ${tint}, glass * 0.88);
-  slCol = mix(slCol, diffuseColor.rgb * 1.05, slab * fade);
-  slCol = mix(slCol, diffuseColor.rgb * 0.96, mull * glass * 0.55);
-  diffuseColor.rgb = mix(diffuseColor.rgb, slCol, slVert);
+  // flat roofs read as pale membrane / pavers, whatever the wall material
+  diffuseColor.rgb = mix(diffuseColor.rgb, ${kind === 'crown' ? 'diffuseColor.rgb' : rgb(0xe6e1d8)}, smoothstep(0.6, 0.85, vWNormal.y));
+  slGlass *= slVert;
   `;
 }
 
 export function patchFacade(mat: THREE.MeshStandardMaterial, kind: FacadeKind): void {
+  const rough = GLASS_ROUGH[kind].toFixed(2);
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = VERT_HEAD + shader.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>\n${VERT_BODY}`);
     shader.fragmentShader =
       FRAG_HEAD +
-      shader.fragmentShader.replace('#include <color_fragment>', `#include <color_fragment>\n${fragBody(kind)}`);
+      shader.fragmentShader
+        .replace('#include <color_fragment>', `#include <color_fragment>\n${fragBody(kind)}`)
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, ${rough}, slGlass);`)
+        .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.12, slGlass);`);
   };
-  mat.customProgramCacheKey = () => `sl-facade-studio-${kind}`;
+  mat.customProgramCacheKey = () => `sl-facade-v3-${kind}`;
   mat.needsUpdate = true;
 }
 

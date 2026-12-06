@@ -1,3 +1,5 @@
+import { useState } from 'react';
+import type { BuildingType } from '../../contracts/engine';
 import { useApp } from '../../app/store';
 import { cn } from '../cn';
 import { plain } from '../format';
@@ -10,12 +12,21 @@ export function Notices() {
   const mode = useApp((s) => s.mode);
   const view = useApp((s) => s.view);
   const hasEntered3D = useApp((s) => s.hasEntered3D);
+  const plot = useApp((s) => s.plot);
+  const presetId = useApp((s) => s.presetId);
+  const buildingType = useApp((s) => s.buildingType);
+  const setBuildingType = useApp((s) => s.setBuildingType);
+  // Dismissed notice keys belong to one plot / preset / type; any change brings every warning back.
+  const [dismissed, setDismissed] = useState<{ plot: unknown; presetId: string; type: BuildingType; keys: string[] }>({ plot: null, presetId: '', type: 'condo', keys: [] });
+  const current = dismissed.plot === plot && dismissed.presetId === presetId && dismissed.type === buildingType ? dismissed.keys : [];
+  const dismiss = (key: string) => setDismissed({ plot, presetId, type: buildingType, keys: [...current, key] });
 
   // Stay quiet on the fresh 2D map landing unless there is an explicit flash refusal.
   if (view === 'map' && !hasEntered3D && !flash) return null;
 
   const showWhatIf = rulesOff.length > 0 && mode === 'concepts';
-  if (!notices.length && !showWhatIf && !flash) return null;
+  const visible = notices.filter((n) => !current.includes(noticeKey(n)));
+  if (!visible.length && !showWhatIf && !flash) return null;
 
   return (
     <div className="pointer-events-auto z-20 border-b border-hairline bg-panel/95 backdrop-blur-sm" aria-live="polite">
@@ -33,9 +44,12 @@ export function Notices() {
           </button>
         </div>
       ) : null}
-      {notices.map((notice, index) => (
+      {visible.map((notice) => {
+        const key = noticeKey(notice);
+        const fix = noticeFix(notice.code, buildingType);
+        return (
         <div
-          key={`${notice.code}-${index}`}
+          key={key}
           className={cn(
             'flex items-start gap-2 border-b border-hairline/70 px-4 py-1.5 text-[11px] leading-snug last:border-b-0',
             notice.severity === 'error' && 'text-fail',
@@ -46,9 +60,28 @@ export function Notices() {
           <span aria-hidden="true" className="mt-px w-3 shrink-0 text-center text-[10px]">
             {notice.severity === 'error' ? '✗' : notice.severity === 'warn' ? '!' : 'i'}
           </span>
-          <span>{plain(notice.text)}</span>
+          <span className="min-w-0 flex-1">{plain(notice.text)}</span>
+          {fix ? (
+            <button
+              type="button"
+              onClick={() => setBuildingType(fix.type)}
+              className="sl-focus -my-0.5 inline-flex h-[22px] shrink-0 items-center rounded-[4px] border border-current/40 bg-panel px-2 text-[10px] font-medium hover:bg-paper"
+            >
+              {fix.label}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            aria-label="Dismiss notice"
+            title="Dismiss"
+            onClick={() => dismiss(key)}
+            className="sl-focus -my-1 -mr-2 inline-flex h-[26px] w-[26px] shrink-0 items-center justify-center rounded-[4px] text-[14px] leading-none text-ink-3 hover:bg-paper hover:text-ink"
+          >
+            ×
+          </button>
         </div>
-      ))}
+        );
+      })}
       {flash ? (
         <div className="flex items-start gap-2 bg-fail/[0.05] px-4 py-1.5 text-[11px] text-fail">
           <span aria-hidden="true" className="mt-px w-3 shrink-0 text-center text-[10px]">✗</span>
@@ -57,6 +90,18 @@ export function Notices() {
       ) : null}
     </div>
   );
+}
+
+const noticeKey = (n: { code: string; text: string }) => `${n.code}|${n.text}`;
+
+/**
+ * One-click way out of a use restriction so the user is never stuck at 0 m²: a special area
+ * that bans non-residential use allows housing (condo); a residential-only ban allows office.
+ */
+function noticeFix(code: string, type: BuildingType): { label: string; type: BuildingType } | null {
+  if (code === 'special.use-ban' && type !== 'condo') return { label: 'Switch to Condo', type: 'condo' };
+  if (code === 'special.residential-ban' && type === 'condo') return { label: 'Switch to Office', type: 'office' };
+  return null;
 }
 
 /**

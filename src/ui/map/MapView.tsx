@@ -547,19 +547,25 @@ export default function MapView() {
         setHint(study.reason ?? 'That footprint is too small to study — try a larger building or draw a custom plot.');
         return;
       }
-      const sd = useApp.getState().siteData;
-      if (sd) {
-        try {
-          const resolved = resolveSite(study.ring, sd);
-          if (resolved.zone.fractionInY10 < 0.5) {
-            setHint('That building lies outside Bangkok Zone Y.10. Click inside the warm gold shaded zone.');
-            return;
+      // instant feedback, then the (synchronous) site resolve and 3D entry a frame later
+      setHint('Opening this building in 3D…');
+      requestAnimationFrame(() =>
+        setTimeout(() => {
+          const sd = useApp.getState().siteData;
+          if (sd) {
+            try {
+              const resolved = resolveSite(study.ring, sd);
+              if (resolved.zone.fractionInY10 < 0.5) {
+                setHint('That building lies outside Bangkok Zone Y.10. Click inside the warm gold shaded zone.');
+                return;
+              }
+            } catch {
+              /* allow if site resolution fails */
+            }
           }
-        } catch {
-          /* allow if site resolution fails */
-        }
-      }
-      enter3DWithPlot(study.ring, true);
+          enter3DWithPlot(study.ring, true);
+        }, 0),
+      );
     });
 
     map.on('dblclick', (event) => {

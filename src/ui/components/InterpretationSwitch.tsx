@@ -2,6 +2,15 @@ import { useApp } from '../../app/store';
 import { Segmented } from './Primitives';
 import { SWITCH_LABEL, SWITCH_OPTIONS, type SwitchQuestion } from '../registry';
 
+/** What each switch changes in the live result, in one line. */
+const IMPACT: Partial<Record<SwitchQuestion['switch'], string>> = {
+  parkingBaseIncludesParking: 'Adjusts the required parking count and the podium-vs-sellable split.',
+  paversPermeable: 'Counts grass pavers toward the 50% permeable open-space requirement.',
+  permeableBase: 'Sets how much open space must stay soil; the fire road never counts.',
+  cornerRule: 'Picks which road’s 2:1 height plane caps a corner plot.',
+  roadReach: 'Decides which roads count for the hotel, office and retail road-width test.',
+};
+
 /** Ochre, live interpretation switch. The answer is our call, not law. */
 export function InterpretationSwitch({
   question,
@@ -38,6 +47,11 @@ export function InterpretationSwitch({
         className="mt-1.5"
       />
       {selected?.hint ? <p className="mt-1 text-[9px] leading-snug text-ink-2">{selected.hint}</p> : null}
+      {IMPACT[question.switch] ? (
+        <p data-testid="switch-impact" className="mt-0.5 text-[9px] italic leading-snug text-ink-3">
+          {IMPACT[question.switch]}
+        </p>
+      ) : null}
     </div>
   );
 }

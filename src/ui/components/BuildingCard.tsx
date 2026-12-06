@@ -84,9 +84,11 @@ export function BuildingCard() {
           type="button"
           disabled={disabled}
           onClick={() => {
-            setPlot(study.ring, { commit: true, fromBuilding: true });
+            // close the card first and let it paint; the site re-solve follows a frame later
+            const ring = study.ring;
             setPick(null);
             setTool('orbit');
+            requestAnimationFrame(() => setTimeout(() => setPlot(ring, { commit: true, fromBuilding: true }), 0));
           }}
           className="sl-focus inline-flex min-h-[38px] flex-1 items-center justify-center rounded-[6px] bg-ink px-3 text-[11px] font-medium text-panel transition-colors hover:bg-ink/90 disabled:cursor-not-allowed disabled:bg-hairline disabled:text-ink-2 lg:min-h-[30px]"
         >

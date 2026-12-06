@@ -2,7 +2,8 @@ import { useState } from 'react';
 import type { BuildingType } from '../../contracts/engine';
 import { BUILDING_TYPE_LABEL } from '../../contracts/defaults';
 import { useApp, type Mode, type PresetId } from '../../app/store';
-import { PRESETS, presetName } from '../site';
+import { PRESETS, PRESET_SHORT } from '../site';
+import { formatArea } from '../format';
 import { cn } from '../cn';
 import { Field, POPOVER_CLASS, Segmented, usePopover } from './Primitives';
 
@@ -23,7 +24,16 @@ function SitePicker({ touch }: { touch?: boolean }) {
   const setView = useApp((s) => s.setView);
   const enterMapDraw = useApp((s) => s.enterMapDraw);
 
-  const label = view === 'map' && !hasEntered3D ? 'Zone Y.10 Map' : presetName(presetId);
+  const plotArea = useApp((s) => s.result?.plotAreaM2 ?? null);
+  const zoneOk = useApp((s) => s.result?.status !== 'invalid');
+  const unit = useApp((s) => s.settings.areaUnit);
+  // One neutral label for every site (preset, drawn or picked building): zone + plot area.
+  const label =
+    view === 'map' && !hasEntered3D
+      ? 'Zone Y.10 Map'
+      : plotArea && zoneOk
+        ? `Zone Y.10 · ${formatArea(plotArea, unit)}`
+        : 'Selected site';
 
   const pickPreset = (id: PresetId) => {
     setOpen(false);
@@ -68,7 +78,19 @@ function SitePicker({ touch }: { touch?: boolean }) {
             className="sl-focus flex w-full items-center gap-2 rounded-[5px] px-2.5 py-2 text-left text-[11.5px] font-medium text-ink hover:bg-paper"
           >
             <span aria-hidden="true" className="text-ink-2">←</span>
-            <span>Map · Bangkok Zone Y.10</span>
+            <span>Pick on 2D Map</span>
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false);
+              enterMapDraw();
+            }}
+            className="sl-focus flex w-full items-center justify-between rounded-[5px] px-2.5 py-1.5 text-left text-[11.5px] text-ink hover:bg-paper"
+          >
+            <span>Draw custom plot</span>
+            <span aria-hidden="true" className="text-[10px] text-ink-2">↗</span>
           </button>
 
           <div className="my-1 border-t border-hairline/80" />
@@ -89,26 +111,11 @@ function SitePicker({ touch }: { touch?: boolean }) {
                   active ? 'bg-paper font-medium text-ink' : 'text-ink-2 hover:bg-paper/70 hover:text-ink',
                 )}
               >
-                <span className="truncate">{preset.name}</span>
+                <span className="truncate" title={preset.name}>{PRESET_SHORT[preset.id]}</span>
                 {active ? <span aria-hidden="true" className="text-[10px] text-ink">✓</span> : null}
               </button>
             );
           })}
-
-          <div className="my-1 border-t border-hairline/80" />
-
-          <button
-            type="button"
-            role="menuitem"
-            onClick={() => {
-              setOpen(false);
-              enterMapDraw();
-            }}
-            className="sl-focus flex w-full items-center justify-between rounded-[5px] px-2.5 py-1.5 text-left text-[11.5px] text-ink hover:bg-paper"
-          >
-            <span>Draw custom plot</span>
-            <span aria-hidden="true" className="text-[10px] text-ink-2">↗</span>
-          </button>
         </div>
       ) : null}
     </div>
