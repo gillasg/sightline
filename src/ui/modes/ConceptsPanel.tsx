@@ -29,7 +29,7 @@ import {
   scheduleLines,
   shortConceptName,
 } from '../format';
-import { BuildingFootprintNotice } from '../components/Notices';
+import { BuildingFootprintNotice, NothingBuildableCard } from '../components/Notices';
 import { Accordion, EmptyHint, MoreDetails, SectionTitle, Segmented } from '../components/Primitives';
 import { StatuteLink } from '../components/StatuteLink';
 import { UnitsAssumptionsFooter } from '../components/UnitsAssumptionsFooter';
@@ -57,6 +57,32 @@ const BEST_FOR: Partial<Record<Concept['id'], string>> = {
   'shophouse-row': 'Street-facing retail with living above',
   'retail-block': 'Large contiguous retail floor plate',
 };
+
+/**
+ * Why a Shophouse Row leaves much of a larger plot open, from its own design: the shophouse
+ * form caps a row at 24 m deep plus a 3 m rear lane (MR 55 shophouse clauses), the recipe
+ * builds along one frontage, and the open ground carries the row's required surface parking
+ * and permeable soil. Null when the row already covers most of the plot.
+ */
+export function shophouseOpenNote(c: Concept, plotAreaM2: number): { short: string; full: string } | null {
+  if (c.id !== 'shophouse-row' || !c.design || plotAreaM2 <= 0) return null;
+  let cover = 0;
+  for (const b of c.design.buildings)
+    for (const p of b.prisms) {
+      if (p.z0 > 0.01) continue;
+      const r = p.footprint.outer;
+      let a = 0;
+      for (let i = 0; i < r.length; i++) a += r[i][0] * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * r[i][1];
+      cover += Math.abs(a) / 2;
+    }
+  const openPct = Math.round(100 * (1 - cover / plotAreaM2));
+  if (openPct < 35) return null;
+  const parked = c.design.parking.surface;
+  return {
+    short: `Row ≤ 24 m deep · ${openPct}% left open`,
+    full: `Not a layout bug: the shophouse form caps a row at 24 m deep plus a 3 m rear lane (MR 55), built along one frontage, so ${openPct}% of this plot stays open for the row's ${parked} surface parking space${parked === 1 ? '' : 's'} and permeable ground. For more floor area here, compare the Retail Block.`,
+  };
+}
 
 export function conceptTagline(c: Concept): string {
   const sch = c.schedule;
@@ -688,6 +714,7 @@ export function ConceptsPanel() {
   if (!selected || !selected.schedule) {
     return (
       <div>
+        <NothingBuildableCard />
         <BuildingFootprintNotice />
         <EmptyHint>No standard strategy fits this plot shape and road width. Adjust the plot or inspect Allowed Envelope.</EmptyHint>
         {unfit.length > 0 ? (
@@ -743,6 +770,14 @@ export function ConceptsPanel() {
           {displayConceptName(selected.name)}
         </h2>
         <p className="mt-1 text-[11.5px] leading-snug text-ink-2">{conceptTagline(activeConcept)}</p>
+        {(() => {
+          const note = shophouseOpenNote(activeConcept, result.plotAreaM2);
+          return note ? (
+            <p data-testid="shophouse-note" className="mt-1.5 rounded-[5px] bg-paper/70 px-2 py-1.5 text-[10.5px] leading-snug text-ink-2">
+              {note.full}
+            </p>
+          ) : null;
+        })()}
 
         <div className="mt-3.5 grid grid-cols-2 gap-2">
           <MetricCell

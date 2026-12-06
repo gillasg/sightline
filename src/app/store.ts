@@ -170,7 +170,7 @@ export interface AppState {
 
 let tuneSeq = 0;
 
-function engineInput(st: AppState): EngineInput {
+export function engineInput(st: AppState): EngineInput {
   return { rev: st.rev, plot: st.plot, site: { ...st.site, plot: st.plot }, buildingType: st.buildingType, settings: st.settings, overrides: st.overrides };
 }
 

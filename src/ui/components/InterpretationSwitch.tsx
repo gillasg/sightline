@@ -1,6 +1,8 @@
 import { useApp } from '../../app/store';
 import { Segmented } from './Primitives';
 import { SWITCH_LABEL, SWITCH_OPTIONS, type SwitchQuestion } from '../registry';
+import type { SwitchEffect } from '../../app/switchEffects';
+import { cn } from '../cn';
 
 /** What each switch changes in the live result, in one line. */
 const IMPACT: Partial<Record<SwitchQuestion['switch'], string>> = {
@@ -15,9 +17,12 @@ const IMPACT: Partial<Record<SwitchQuestion['switch'], string>> = {
 export function InterpretationSwitch({
   question,
   showQuestion = false,
+  effect,
 }: {
   question: SwitchQuestion;
   showQuestion?: boolean;
+  /** Measured effect of flipping this switch on the current plot; null while measuring. */
+  effect?: SwitchEffect | null;
 }) {
   const value = useApp((s) => s.settings.interpretations[question.switch]);
   const setInterpretation = useApp((s) => s.setInterpretation);
@@ -50,6 +55,14 @@ export function InterpretationSwitch({
       {IMPACT[question.switch] ? (
         <p data-testid="switch-impact" className="mt-0.5 text-[9px] italic leading-snug text-ink-3">
           {IMPACT[question.switch]}
+        </p>
+      ) : null}
+      {effect !== undefined ? (
+        <p
+          data-testid="switch-effect"
+          className={cn('mt-1 text-[9.5px] leading-snug', effect?.changed ? 'font-medium text-ink' : 'text-ink-2')}
+        >
+          {effect ? effect.text : 'Measuring the effect on this plot…'}
         </p>
       ) : null}
     </div>

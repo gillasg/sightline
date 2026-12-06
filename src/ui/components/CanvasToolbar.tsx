@@ -3,6 +3,7 @@ import { useApp } from '../../app/store';
 import { cn } from '../cn';
 import { formatArea, formatClock, formatNumber, shortConceptName, SUN_MAX_MINUTES, SUN_MIN_MINUTES } from '../format';
 import { POPOVER_CLASS, usePopover } from './Primitives';
+import { shophouseOpenNote } from '../modes/ConceptsPanel';
 
 const SOLAR_DATES = [
   { date: '2026-03-20', label: 'Equinox' },
@@ -107,7 +108,7 @@ function ToolAndCameraPill() {
       <button
         type="button"
         aria-pressed={tool === 'orbit'}
-        title="Orbit, pan, zoom, and drag plot corners safely"
+        title="Orbit, pan, zoom. In Allowed Envelope: drag corners · drag a midpoint to slide the whole edge · click a midpoint to split it"
         onClick={() => setTool('orbit')}
         className={btn(tool === 'orbit')}
       >
@@ -223,6 +224,14 @@ function ConceptSwitcherStrip() {
               <span className="font-medium text-ink">{formatArea(schedule.gfaTotal, unit)}</span>
               <span> · {formatNumber(schedule.floors)} fl</span>
             </div>
+            {(() => {
+              const note = result ? shophouseOpenNote(concept, result.plotAreaM2) : null;
+              return note ? (
+                <div data-testid="shophouse-chip-note" title={note.full} className="mt-0.5 truncate text-[9.5px] text-ink-3">
+                  {note.short}
+                </div>
+              ) : null;
+            })()}
           </button>
         );
       })}

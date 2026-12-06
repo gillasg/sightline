@@ -53,7 +53,7 @@ describe('AppShell', () => {
 
   it('renders the wall-footprint notice and +6 m lot margin CTA when studying a picked building', () => {
     const html = renderWithState({ view: '3d', mode: 'concepts', hasEntered3D: true, plotFromBuilding: true });
-    expect(html).toContain('wall footprint');
+    expect(html).toContain('wall outline (not full lot)');
     expect(html).toContain('+6 m lot margin');
   });
 

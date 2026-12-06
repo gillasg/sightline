@@ -20,7 +20,7 @@ import {
   zoneDisplay,
 } from '../format';
 import { RoadChips } from '../components/RoadChips';
-import { BuildingFootprintNotice } from '../components/Notices';
+import { BuildingFootprintNotice, EditPlotHint, NothingBuildableCard } from '../components/Notices';
 import { Accordion, Chip, EmptyHint, SectionTitle } from '../components/Primitives';
 import { StatuteLink } from '../components/StatuteLink';
 import { UnitsAssumptionsFooter } from '../components/UnitsAssumptionsFooter';
@@ -422,7 +422,9 @@ export function AllowedPanel() {
 
   return (
     <div>
+      <NothingBuildableCard />
       <BuildingFootprintNotice />
+      <EditPlotHint />
       <HeroSummary />
 
       <section className="border-t border-hairline/80 py-4">

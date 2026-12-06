@@ -104,30 +104,64 @@ function noticeFix(code: string, type: BuildingType): { label: string; type: Bui
   return null;
 }
 
+const MARGIN_BTN =
+  'sl-focus mt-2 inline-flex h-[28px] items-center rounded-[5px] border border-ink/75 bg-panel px-2.5 text-[11px] font-medium text-ink transition-colors hover:bg-ink hover:text-panel';
+
 /**
- * Shown at the top of the inspector (and in the "no strategy fits" state) when the
- * study plot came from clicking an existing building's wall footprint rather than its full lot.
+ * Shown at the top of the inspector when the study plot came from clicking an existing
+ * building: BMA stores the wall outline, not the land parcel, so setbacks apply inside it.
+ * Hidden while the "Nothing buildable" card (which carries the same action) is showing.
  */
 export function BuildingFootprintNotice() {
   const plotFromBuilding = useApp((s) => s.plotFromBuilding);
   const expandBuildingLot = useApp((s) => s.expandBuildingLot);
-  if (!plotFromBuilding) return null;
+  const empty = useApp((s) => s.result?.status === 'empty');
+  if (!plotFromBuilding || empty) return null;
 
   return (
-    <div
-      data-testid="building-footprint-notice"
-      className="mb-3.5 rounded-[8px] border border-hairline bg-paper/65 px-3 py-2.5"
-    >
+    <div data-testid="building-footprint-notice" className="mb-3.5 rounded-[8px] border border-hairline bg-paper/65 px-3 py-2.5">
       <p className="text-[11px] leading-[1.4] text-ink-2">
-        Showing the building&apos;s wall footprint, not its full land lot. Drag corners outward to include the yard — older towers may also predate current Zone Y.10 rules.
+        Picked building wall outline (not full lot) — setbacks apply inside these walls, so legal massing looks smaller.
       </p>
-      <button
-        type="button"
-        onClick={() => expandBuildingLot(6)}
-        className="sl-focus mt-2 inline-flex h-[28px] items-center rounded-[5px] border border-ink/75 bg-panel px-2.5 text-[11px] font-medium text-ink transition-colors hover:bg-ink hover:text-panel"
-      >
+      <button type="button" onClick={() => expandBuildingLot(6)} className={MARGIN_BTN}>
         +6 m lot margin
       </button>
     </div>
+  );
+}
+
+/** Empty-state card when setbacks and clearances leave no floor area, with a way out. */
+export function NothingBuildableCard() {
+  const empty = useApp((s) => s.result?.status === 'empty');
+  const plotFromBuilding = useApp((s) => s.plotFromBuilding);
+  const expandBuildingLot = useApp((s) => s.expandBuildingLot);
+  if (!empty) return null;
+  return (
+    <div data-testid="nothing-buildable" className="mb-3.5 rounded-[8px] border border-fail/30 bg-fail/[0.035] px-3 py-2.5">
+      <div className="text-[12px] font-semibold text-ink">Nothing buildable</div>
+      {plotFromBuilding ? (
+        <>
+          <p className="mt-1 text-[11px] leading-[1.4] text-ink-2">
+            You picked an existing building&apos;s wall outline (narrow buildings sit on wider lots or predate current setback rules). Expand to estimate the real lot, or slide edges outward in Edit plot.
+          </p>
+          <button type="button" onClick={() => expandBuildingLot(6)} className={MARGIN_BTN}>
+            +6 m lot margin
+          </button>
+        </>
+      ) : (
+        <p className="mt-1 text-[11px] leading-[1.4] text-ink-2">
+          Setbacks and clearances leave no floor area on this plot. Enlarge it in Allowed Envelope: drag corners, or drag an edge midpoint to slide the whole edge outward.
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** One-line reminder of the plot-editing gestures (Allowed Envelope is the editable mode). */
+export function EditPlotHint() {
+  return (
+    <p data-testid="edit-plot-hint" className="mb-3 hidden text-[10px] leading-snug text-ink-3 lg:block">
+      Edit plot: drag corners · drag a midpoint to slide the whole edge · click a midpoint to split
+    </p>
   );
 }

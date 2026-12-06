@@ -88,7 +88,10 @@ export interface Viewer {
 
 interface DragState {
   pointerId: number;
+  /** Vertex index for a corner drag; for an edge slide, the edge's first vertex. */
   index: number;
+  /** Edge slide (midpoint handle): both endpoints move together along the edge normal. */
+  edge?: { grab: Vec2; normal: Vec2 };
   startRing: Ring;
   lastValid: Ring;
   moved: boolean;
@@ -1045,25 +1048,27 @@ class ViewerImpl implements Viewer {
     e.preventDefault();
 
     const startRing = this.plotLayer.getRing().map((p) => [p[0], p[1]] as Vec2);
-    let ring = startRing;
-    let index = hit.index;
+    let edge: DragState['edge'];
     if (hit.kind === 'mid') {
-      const inserted = insertVertex(startRing, hit.edgeIndex);
-      ring = inserted.ring;
-      index = inserted.index;
+      // midpoint: drag slides the whole edge parallel; a plain click splits it (on pointer up)
+      const a = startRing[hit.edgeIndex];
+      const b = startRing[(hit.edgeIndex + 1) % startRing.length];
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      const grab = this.groundPoint(e) ?? [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      edge = { grab, normal: [-(b[1] - a[1]) / L, (b[0] - a[0]) / L] };
     }
+    const index = hit.kind === 'mid' ? hit.edgeIndex : hit.index;
     this.drag = {
       pointerId: e.pointerId,
       index,
+      edge,
       startRing,
-      lastValid: ring,
-      moved: hit.kind === 'mid',
+      lastValid: startRing,
+      moved: false,
       refused: false,
       startedAt: performance.now(),
     };
-    this.plotLayer.setRing(ring, this.roadEdgeIndices, this.focus);
-    this.showDragLengths(ring, index);
-    if (hit.kind === 'mid') this.pendingPlot = ring;
+    this.showDragLengths(startRing, index);
     this.controls.enabled = false;
     try {
       this.renderer.domElement.setPointerCapture(e.pointerId);
@@ -1090,7 +1095,17 @@ class ViewerImpl implements Viewer {
     const p = this.groundPoint(e);
     if (!p) return;
 
-    const next = moveVertex(this.drag.lastValid, this.drag.index, p);
+    let next: Ring;
+    if (this.drag.edge) {
+      const { grab, normal } = this.drag.edge;
+      const d = (p[0] - grab[0]) * normal[0] + (p[1] - grab[1]) * normal[1];
+      if (!this.drag.moved && Math.abs(d) < 0.3) return; // dead zone so a click stays a click
+      const n = this.drag.startRing.length;
+      const i = this.drag.index;
+      next = this.drag.startRing.map((q, k) => (k === i || k === (i + 1) % n ? ([q[0] + normal[0] * d, q[1] + normal[1] * d] as Vec2) : ([q[0], q[1]] as Vec2)));
+    } else {
+      next = moveVertex(this.drag.lastValid, this.drag.index, p);
+    }
     if (!ringIsSimple(next)) {
       const crossings = findSelfIntersections(next);
       this.plotLayer.setFlash(next, crossings);
@@ -1137,6 +1152,11 @@ class ViewerImpl implements Viewer {
       if (drag.moved) {
         const finalRing = drag.lastValid;
         this.opts.onPlotChange(cloneRing(finalRing), { commit: true });
+      } else if (drag.edge && !drag.refused) {
+        // click on a midpoint: split the edge with a new corner
+        const split = insertVertex(drag.startRing, drag.index).ring;
+        this.plotLayer.setRing(split, this.roadEdgeIndices, this.focus);
+        this.opts.onPlotChange(cloneRing(split), { commit: true });
       }
       this.invalidate();
       return;

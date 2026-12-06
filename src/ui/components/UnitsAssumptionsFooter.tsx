@@ -6,6 +6,7 @@ import { rainTankM3 } from '../../law/numbers';
 import { RULE_BY_ID, switchQuestions } from '../registry';
 import { formatAreaPair, formatFar, formatNumber, formatVolume, plain } from '../format';
 import { InterpretationSwitch } from './InterpretationSwitch';
+import { useSwitchEffects } from './useSwitchEffects';
 import { KeyValue, Segmented } from './Primitives';
 import { StatuteLink } from './StatuteLink';
 
@@ -71,6 +72,7 @@ export function UnitsAssumptionsFooter({ defaultOpen = false, label = 'Units & a
   const update = (patch: Partial<Settings>) => setSettings(patch);
   const tank = result ? rainTankM3(settings.rainBonusPct, result.plotAreaM2) : 0;
   const why = result ? growthLimit(result) : null;
+  const effects = useSwitchEffects(open && !!result && result.status !== 'invalid');
 
   return (
     <div className="mt-4 border-t border-hairline/80 pt-2.5">
@@ -177,7 +179,7 @@ export function UnitsAssumptionsFooter({ defaultOpen = false, label = 'Units & a
             <div className="text-[10px] font-medium text-ink-2">Legal interpretations</div>
             <div className="space-y-2">
               {switches.map((q) => (
-                <InterpretationSwitch key={q.id} question={q} />
+                <InterpretationSwitch key={q.id} question={q} effect={effects ? effects.find((x) => x.key === q.switch) ?? null : null} />
               ))}
             </div>
           </div>

@@ -172,9 +172,14 @@ export function App() {
     if (q.get('cut') !== null && Number.isFinite(cut)) st.setSectionCut(cut > 1 ? cut / 100 : cut);
     if (q.get('view') === 'compare') st.setCompareOpen(true);
     // a concept named in the link is applied once a result offers it fitted
+    // One-shot: selectConcept notifies subscribers synchronously, so without the flag the
+    // subscriber below would re-enter itself before it could unsubscribe (stack overflow).
+    let picked = false;
     const pick = () => {
+      if (picked) return true;
       const r = useApp.getState().result;
       if (!want || !r?.concepts?.some((c) => c.id === want && c.status === 'ok')) return false;
+      picked = true;
       useApp.getState().selectConcept(want);
       return true;
     };

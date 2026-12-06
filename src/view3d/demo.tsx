@@ -200,7 +200,7 @@ export function DemoViewer(): JSX.Element {
           </span>
         </div>
         <div style={{ color: '#5E5A53' }}>
-          Drag a corner handle (or an edge midpoint) to edit the plot. {flash ? <strong style={{ color: '#B03A2E' }}>{flash}</strong> : null}
+          Drag corners · Drag midpoint to slide whole edge · Click midpoint to split. {flash ? <strong style={{ color: '#B03A2E' }}>{flash}</strong> : null}
         </div>
       </div>
     </div>

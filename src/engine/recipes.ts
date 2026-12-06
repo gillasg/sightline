@@ -336,7 +336,8 @@ export function schedule(env: RecipeEnv, d: Design): AreaSchedule {
   let floors = 0;
   for (const b of d.buildings) {
     h = Math.max(h, b.roofZ);
-    let fl = 0;
+    // storeys = distinct above-ground floor levels (side-by-side prisms, e.g. shophouse units, share levels)
+    const levels = new Set<number>();
     for (const p of b.prisms) {
       const a = areaM2(f.paths([p.footprint])) * p.floors;
       if (p.countsGfa) {
@@ -344,9 +345,12 @@ export function schedule(env: RecipeEnv, d: Design): AreaSchedule {
         byUse[p.use] = (byUse[p.use] ?? 0) + a;
       }
       if (p.z1 > 0) cover = union(cover, f.paths([p.footprint]));
-      if (p.z0 >= 0) fl += p.floors;
+      if (p.z0 >= 0 && p.floors > 0) {
+        const fh = (p.z1 - p.z0) / p.floors;
+        for (let k = 0; k < p.floors; k++) levels.add(Math.round((p.z0 + k * fh) * 10));
+      }
     }
-    floors = Math.max(floors, fl);
+    floors = Math.max(floors, levels.size);
   }
   const coverM2 = areaM2(cover);
   const permKinds = env.s.interpretations.paversPermeable ? ['permeable', 'pavers'] : ['permeable'];
