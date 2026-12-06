@@ -19,7 +19,8 @@ function PlaceholderViewport() {
 /* Preview-only URL switches, e.g. ?mode=concepts&sheet=full&view=3d. */
 const params = new URLSearchParams(window.location.search);
 const demoMode = params.get('mode');
-if (demoMode === 'concepts' || demoMode === 'allowed' || demoMode === 'laws') useApp.setState({ mode: demoMode });
+if (demoMode === 'concepts' || demoMode === 'allowed') useApp.setState({ mode: demoMode });
+if (demoMode === 'laws') useApp.setState({ lawsOpen: true });
 const demoSheet = params.get('sheet');
 if (demoSheet === 'peek' || demoSheet === 'half' || demoSheet === 'full') useApp.setState({ sheet: demoSheet });
 if (params.get('view') === '3d') useApp.setState({ view: '3d', hasEntered3D: true });

@@ -76,6 +76,9 @@ export function App() {
   const result = useApp((s) => s.result);
   const checks = useApp((s) => s.checks);
   const mode = useApp((s) => s.mode);
+  const view = useApp((s) => s.view);
+  const hasEntered3D = useApp((s) => s.hasEntered3D);
+  const mount3D = view === '3d' || hasEntered3D;
   const tool = useApp((s) => s.tool);
   const sectionOpen = useApp((s) => s.sectionOpen);
   const regimeView = useApp((s) => s.regimeView);
@@ -103,12 +106,13 @@ export function App() {
   const dataBase = import.meta.env.BASE_URL;
 
   // context tiles around the plot (250 m baked tiles): centre snapped to a 200 m grid,
-  // so small drags never refetch
+  // so small drags never refetch. Deferred until 3D is entered so the map-first landing loads cleanly.
   const c0 = centroidOf(plot);
   const gx = Math.round(c0[0] / 200) * 200;
   const gy = Math.round(c0[1] / 200) * 200;
   const tileCentre = useMemo<Vec2>(() => [gx, gy], [gx, gy]);
   useEffect(() => {
+    if (!mount3D) return;
     let live = true;
     const R = 450;
     loadTiles({ minX: tileCentre[0] - R, minY: tileCentre[1] - R, maxX: tileCentre[0] + R, maxY: tileCentre[1] + R }, dataBase)
@@ -126,7 +130,7 @@ export function App() {
     return () => {
       live = false;
     };
-  }, [tileCentre, dataBase]);
+  }, [mount3D, tileCentre, dataBase]);
 
   useEffect(() => {
     let live = true;
@@ -152,8 +156,10 @@ export function App() {
     } else if (plotParam) {
       st.setPlot(plotParam, { commit: true });
     }
-    if (modeParam === 'allowed' || modeParam === 'concepts' || modeParam === 'laws') {
+    if (modeParam === 'allowed' || modeParam === 'concepts') {
       st.setMode(modeParam);
+    } else if (modeParam === 'laws') {
+      st.setLawsOpen(true);
     }
     if (hasDeepLink && modeParam !== 'laws') {
       st.setView('3d');
@@ -175,16 +181,16 @@ export function App() {
     const unsubPick = want && !pick() ? useApp.subscribe(() => pick() && unsubPick?.()) : null;
     // first real solve (the store starts from the preset fixture frame)
     if (!presetParam && !plotParam && !type) st.solve();
-    // keep the address bar a live deep link once the user has entered 3D or Laws & Plan
+    // keep the address bar a live deep link once the user has entered 3D or opened Laws & Plan
     let urlTimer = 0;
     const unsubUrl = useApp.subscribe((a) => {
-      if (!a.hasEntered3D && a.mode !== 'laws') return;
+      if (!a.hasEntered3D && !a.lawsOpen) return;
       window.clearTimeout(urlTimer);
       urlTimer = window.setTimeout(() => {
         const p = new URLSearchParams();
         if (a.presetId !== 'custom') p.set('preset', a.presetId);
         p.set('type', a.buildingType);
-        p.set('mode', a.mode);
+        p.set('mode', a.lawsOpen ? 'laws' : a.mode);
         if (a.mode === 'concepts' && a.selectedConcept) p.set('concept', a.selectedConcept);
         if (a.mode === 'concepts' && a.compareOpen) p.set('view', 'compare');
         if (Math.abs(a.sectionCut - 0.5) > 0.004) p.set('cut', String(Math.round(a.sectionCut * 100)));
@@ -264,36 +270,38 @@ export function App() {
   return (
     <AppShell
       viewport={
-        <Viewport3D
-          buildings={buildings}
-          roads={viewRoads}
-          plot={plot}
-          roadEdgeIndices={roadEdgeIndices}
-          result={result}
-          checks={checks}
-          mode={viewportMode}
-          regime={shownRegime({ regimeView, result })}
-          selectedConcept={selectedConcept}
-          focusRule={focusRule}
-          editable={viewportMode === 'allowed'}
-          tool={tool}
-          sun={sunAt}
-          camera={camera}
-          viewRequest={viewRequest}
-          areaUnit={areaUnit}
-          section={sectionOpen ? section3d : null}
-          water={water}
-          stations={stations}
-          transitCentre={stations.length ? transitCentre : null}
-          onPlotChange={onPlotChange}
-          onRefuse={onRefuse}
-          onPinClick={onRule}
-          onCutawayClick={onRule}
-          tuned={viewportMode === 'concepts' ? tuned : null}
-          hoverRule={viewportMode === 'allowed' ? hoverRule : null}
-          onBuildingPick={onBuildingPick}
-          className="h-full w-full"
-        />
+        mount3D ? (
+          <Viewport3D
+            buildings={buildings}
+            roads={viewRoads}
+            plot={plot}
+            roadEdgeIndices={roadEdgeIndices}
+            result={result}
+            checks={checks}
+            mode={viewportMode}
+            regime={shownRegime({ regimeView, result })}
+            selectedConcept={selectedConcept}
+            focusRule={focusRule}
+            editable={viewportMode === 'allowed'}
+            tool={tool}
+            sun={sunAt}
+            camera={camera}
+            viewRequest={viewRequest}
+            areaUnit={areaUnit}
+            section={sectionOpen ? section3d : null}
+            water={water}
+            stations={stations}
+            transitCentre={stations.length ? transitCentre : null}
+            onPlotChange={onPlotChange}
+            onRefuse={onRefuse}
+            onPinClick={onRule}
+            onCutawayClick={onRule}
+            tuned={viewportMode === 'concepts' ? tuned : null}
+            hoverRule={viewportMode === 'allowed' ? hoverRule : null}
+            onBuildingPick={onBuildingPick}
+            className="h-full w-full"
+          />
+        ) : null
       }
     />
   );

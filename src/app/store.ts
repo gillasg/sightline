@@ -17,9 +17,10 @@ import type { SiteData } from '../data/types';
 import { resolveSite } from '../data/resolveSite';
 import { EngineBridge } from './bridge';
 import { reresolve } from './site';
+import { expandStudyPlot } from './buildingPlot';
 
 export type PresetId = PresetPlot['id'] | 'custom';
-export type Mode = 'allowed' | 'concepts' | 'laws';
+export type Mode = 'concepts' | 'allowed';
 export type ViewKind = '3d' | 'map';
 export type Tool3D = 'orbit' | 'pick';
 export type CameraKind = 'perspective' | 'axonometric';
@@ -67,8 +68,10 @@ export interface AppState {
   overrides: EdgeOverride[];
 
   mode: Mode;
-  /** Last 3D study tab so "← Back to 3D" from Laws & Plan restores it. */
-  prevMode: 'allowed' | 'concepts';
+  /** Whether the docked right-edge Laws & Plan drawer is open. */
+  lawsOpen: boolean;
+  /** True when the current plot came directly from clicking an existing building's wall footprint. */
+  plotFromBuilding: boolean;
   view: ViewKind;
   /** True once the user has entered the 3D study view (controls map return link & URL sync). */
   hasEntered3D: boolean;
@@ -121,7 +124,8 @@ export interface AppState {
   buildingPick: BuildingPick | null;
 
   setPreset(id: PresetId): void;
-  setPlot(plot: Ring, opts?: { commit?: boolean }): void;
+  setPlot(plot: Ring, opts?: { commit?: boolean; fromBuilding?: boolean }): void;
+  expandBuildingLot(marginM?: number): void;
   setBuildingType(t: BuildingType): void;
   setSettings(p: Partial<Settings>): void;
   setInterpretation<K extends keyof Interpretations>(k: K, v: Interpretations[K]): void;
@@ -130,6 +134,7 @@ export interface AppState {
   clearOverride(edgeIndex: number): void;
   setAreaUnit(u: AreaUnit): void;
   setMode(m: Mode): void;
+  setLawsOpen(open: boolean): void;
   openLaw(ruleId: RuleId): void;
   closeLaws(): void;
   setView(v: ViewKind): void;
@@ -245,8 +250,9 @@ export const useApp = create<AppState>((set, get) => {
     buildingType: 'condo',
     settings: defaultSettings('condo'),
     overrides: [],
-    mode: 'allowed',
-    prevMode: 'allowed',
+    mode: 'concepts',
+    lawsOpen: false,
+    plotFromBuilding: false,
     view: 'map',
     hasEntered3D: false,
     tool: 'orbit',
@@ -287,16 +293,16 @@ export const useApp = create<AppState>((set, get) => {
       b.solve(engineInput(st));
     },
     setPreset(id) {
-      const st = get();
-      const nextMode = st.mode === 'laws' ? st.prevMode : st.mode;
       set({
         presetId: id,
         overrides: [],
         focusRule: null,
         conceptPicked: false,
         buildingPick: null,
+        plotFromBuilding: false,
+        lawsOpen: false,
         tool: 'orbit',
-        ...(id !== 'custom' ? { view: '3d' as const, hasEntered3D: true, mode: nextMode } : {}),
+        ...(id !== 'custom' ? { view: '3d' as const, hasEntered3D: true } : {}),
       });
       showPreset(id, get().buildingType);
     },
@@ -310,8 +316,17 @@ export const useApp = create<AppState>((set, get) => {
         presetId: 'custom',
         flash: null,
         conceptPicked: false,
+        plotFromBuilding: Boolean(opts?.fromBuilding),
         ...(opts?.commit ? { tool: 'orbit' as const } : {}),
       });
+    },
+    expandBuildingLot(marginM = 6) {
+      const expanded = expandStudyPlot(get().plot, marginM);
+      if (!expanded.ok) {
+        set({ flash: expanded.reason ?? 'Could not expand plot boundary.' });
+        return;
+      }
+      get().setPlot(expanded.ring, { commit: true, fromBuilding: false });
     },
     setSiteData(d) {
       set({ siteData: d, roads: d.roads });
@@ -343,20 +358,8 @@ export const useApp = create<AppState>((set, get) => {
       set({ settings: { ...get().settings, areaUnit: u } });
     },
     setMode(m) {
-      const st = get();
-      if (m === 'laws') {
-        set({
-          mode: 'laws',
-          prevMode: st.mode === 'laws' ? st.prevMode : st.mode,
-          hoverRule: null,
-          buildingPick: null,
-          compareOpen: false,
-        });
-        return;
-      }
       set({
         mode: m,
-        prevMode: m,
         view: '3d',
         hasEntered3D: true,
         hoverRule: null,
@@ -364,11 +367,19 @@ export const useApp = create<AppState>((set, get) => {
         compareOpen: false,
       });
     },
+    setLawsOpen(open) {
+      set({
+        lawsOpen: open,
+        hoverRule: null,
+        buildingPick: null,
+        compareOpen: false,
+        ...(!open ? { lawTarget: null } : {}),
+      });
+    },
     openLaw(ruleId) {
       const st = get();
       set({
-        mode: 'laws',
-        prevMode: st.mode === 'laws' ? st.prevMode : st.mode,
+        lawsOpen: true,
         hoverRule: null,
         buildingPick: null,
         compareOpen: false,
@@ -376,11 +387,8 @@ export const useApp = create<AppState>((set, get) => {
       });
     },
     closeLaws() {
-      const st = get();
       set({
-        mode: st.prevMode,
-        view: '3d',
-        hasEntered3D: true,
+        lawsOpen: false,
         lawTarget: null,
       });
     },
@@ -399,6 +407,7 @@ export const useApp = create<AppState>((set, get) => {
       set({
         view: 'map',
         mapStartDraw: true,
+        lawsOpen: false,
         buildingPick: null,
         hoverRule: null,
         compareOpen: false,

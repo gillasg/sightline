@@ -58,8 +58,9 @@ const STATUTE_GROUPS: StatuteGroup[] = [
 const RULE_MAP = new Map<RuleId, RuleDef>(RULES.map((r) => [r.id, r]));
 
 /**
- * Full top-level Laws & Plan view organized by the 4 real Bangkok statutes
- * plus supporting checks, live plot status, Thai statutory text, and deep-link scroll/highlight.
+ * Docked right-edge Laws & Plan drawer attached flush to the bottom of the top bar,
+ * organized by the 4 real Bangkok statutes plus supporting checks, live plot status,
+ * Thai statutory text, and deep-link scroll/highlight.
  */
 export function LawsView() {
   const result = useApp((s) => s.result);
@@ -67,13 +68,19 @@ export function LawsView() {
   const presetId = useApp((s) => s.presetId);
   const lawTarget = useApp((s) => s.lawTarget);
   const closeLaws = useApp((s) => s.closeLaws);
-  const hasEntered3D = useApp((s) => s.hasEntered3D);
-  const prevMode = useApp((s) => s.prevMode);
 
   const appByRule = new Map((result?.rules ?? []).map((r) => [r.ruleId, r]));
   const switches = switchQuestions();
   const switchByQuestion = new Map(switches.map((q) => [q.id, q]));
   const meta = siteMetaFor(site, presetId);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeLaws();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [closeLaws]);
 
   useEffect(() => {
     if (!lawTarget) return;
@@ -95,67 +102,74 @@ export function LawsView() {
   };
 
   return (
-    <div className="sl-scroll absolute inset-0 z-20 overflow-y-auto overscroll-contain bg-paper pt-[56px] lg:pt-[48px]">
-      <div className="mx-auto max-w-[920px] px-4 pb-20 pt-6 sm:px-6 lg:px-8">
-        {/* Top bar inside view: back button + title */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hairline pb-5">
-          <div>
-            <button
-              type="button"
-              onClick={closeLaws}
-              className="sl-focus mb-3 inline-flex items-center gap-1.5 rounded-[6px] border border-hairline bg-panel px-3 py-1.5 text-[11.5px] font-medium text-ink transition-colors hover:bg-paper"
-            >
-              <span aria-hidden="true">←</span>
-              <span>
-                {hasEntered3D
-                  ? `Back to 3D (${prevMode === 'concepts' ? 'Concept Designs' : 'Allowed Envelope'})`
-                  : 'Back to 2D Map'}
-              </span>
-            </button>
-            <h1 className="text-[22px] font-semibold tracking-tight text-ink">
-              Bangkok Zoning &amp; Building Control Laws
+    <aside
+      role="dialog"
+      aria-label="Bangkok Zoning & Building Control Laws"
+      data-testid="laws-drawer"
+      className="pointer-events-auto fixed bottom-0 right-0 top-[107px] z-30 flex w-full flex-col border-l border-hairline bg-panel shadow-[-8px_0_28px_rgba(28,25,23,0.08)] sm:w-[392px] lg:top-[48px]"
+    >
+      {/* Flush sticky drawer header */}
+      <div className="shrink-0 border-b border-hairline bg-panel px-4 py-3">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-[14px] font-semibold tracking-tight text-ink">
+              Laws &amp; Plan
             </h1>
-            <p className="mt-1 max-w-[620px] text-[12.5px] leading-relaxed text-ink-2">
-              Every rule enforced by the 3D envelope engine and independent checker, organized by primary statute with live values for your current plot.
+            <p className="mt-0.5 text-[10.5px] leading-snug text-ink-2">
+              {RULES.length} Bangkok rules &amp; checks · {PLAN_STATUS}
             </p>
           </div>
-          <div className="rounded-[8px] border border-hairline bg-panel px-3.5 py-2.5 text-[11px] text-ink-2">
-            <div className="font-medium text-ink">{RULES.length} statutory rules &amp; checks</div>
-            <div className="mt-0.5">{PLAN_STATUS}</div>
-          </div>
+          <button
+            type="button"
+            onClick={closeLaws}
+            aria-label="Close Laws & Plan"
+            className="sl-focus -mr-1 -mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] text-[16px] text-ink-2 hover:bg-paper hover:text-ink"
+          >
+            ×
+          </button>
         </div>
 
-        {/* Quick statute jump bar */}
-        <nav aria-label="Statutes" className="mt-4 flex flex-wrap gap-1.5">
+        {/* Quick statute jump pills */}
+        <nav aria-label="Statutes" className="mt-2.5 flex flex-wrap gap-1">
           {STATUTE_GROUPS.map((g) => (
             <button
               key={g.id}
               type="button"
               onClick={() => jumpToGroup(g.id)}
-              className="sl-focus rounded-full border border-hairline bg-panel px-3 py-1 text-[11px] text-ink-2 transition-colors hover:border-ink/40 hover:text-ink"
+              className="sl-focus rounded-full border border-hairline bg-paper/65 px-2 py-0.5 text-[10px] text-ink-2 transition-colors hover:border-ink/40 hover:bg-panel hover:text-ink"
             >
-              {g.title.replace(/ \(.*\)$/, '')}
+              {g.id === 'comprehensive-plan'
+                ? 'Comp. Plan 2556'
+                : g.id === 'mr55'
+                  ? 'MR 55'
+                  : g.id === 'mr33'
+                    ? 'MR 33 & 50'
+                    : g.id === 'bma-ord'
+                      ? 'BMA Ord. 2544'
+                      : 'Supporting'}
             </button>
           ))}
         </nav>
+      </div>
 
-        {/* Statute groups */}
-        <div className="mt-8 space-y-10">
+      {/* Scrollable statute reference body */}
+      <div className="sl-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-4 pb-10 pt-4">
+        <div className="space-y-7">
           {STATUTE_GROUPS.map((group) => {
             const defs = group.ruleIds
               .map((id) => RULE_MAP.get(id))
               .filter((d): d is RuleDef => Boolean(d));
             return (
-              <section key={group.id} id={`statute-${group.id}`} className="scroll-mt-16">
-                <div className="border-b border-hairline pb-3">
-                  <h2 className="text-[16px] font-semibold tracking-tight text-ink">{group.title}</h2>
-                  <div lang="th" className="mt-0.5 text-[11px] text-ink-2">
+              <section key={group.id} id={`statute-${group.id}`} className="scroll-mt-3">
+                <div className="border-b border-hairline pb-2">
+                  <h2 className="text-[13px] font-semibold tracking-tight text-ink">{group.title}</h2>
+                  <div lang="th" className="mt-0.5 text-[10px] text-ink-2">
                     {group.thai}
                   </div>
-                  <p className="mt-1.5 text-[12px] leading-relaxed text-ink-2">{group.subtitle}</p>
+                  <p className="mt-1 text-[11px] leading-relaxed text-ink-2">{group.subtitle}</p>
                 </div>
 
-                <div className="mt-3 divide-y divide-hairline/80 rounded-[10px] border border-hairline bg-panel">
+                <div className="divide-y divide-hairline/80">
                   {defs.map((def) => {
                     const app = appByRule.get(def.id);
                     const linkedSwitches = (def.questions ?? [])
@@ -166,34 +180,37 @@ export function LawsView() {
                       <article
                         key={def.id}
                         id={`law-${def.id}`}
-                        className="scroll-mt-24 px-4 py-4 transition-colors sm:px-5"
+                        className="scroll-mt-4 py-3.5 transition-colors"
                       >
-                        <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h3 className="text-[13.5px] font-semibold text-ink">{def.title}</h3>
-                            {!def.isLaw ? <Chip tone="plain">Design check · not law</Chip> : null}
-                            {app?.status === 'binding' ? <Chip tone="solid">Binding on plot</Chip> : null}
-                            {app?.status === 'off' ? <Chip tone="fail">Ignored (What-if)</Chip> : null}
+                        <div className="flex flex-wrap items-baseline justify-between gap-1.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <h3 className="text-[12.5px] font-semibold text-ink">{def.title}</h3>
+                            {!def.isLaw ? <Chip tone="plain">Design check</Chip> : null}
+                            {app?.status === 'binding' ? <Chip tone="solid">Binding</Chip> : null}
+                            {app?.status === 'off' ? <Chip tone="fail">Off</Chip> : null}
                           </div>
-                          {app ? (
-                            <span className="num text-[11px] font-medium text-ink">{plain(app.value)}</span>
-                          ) : null}
                         </div>
 
-                        <p className="mt-1.5 text-[12.5px] leading-relaxed text-ink">{plain(def.summary)}</p>
-                        <p className="mt-1 text-[11.5px] leading-relaxed text-ink-2">{plain(def.detail)}</p>
+                        {app ? (
+                          <div className="num mt-1 text-[10.5px] font-medium text-ink">
+                            {plain(app.value)}
+                          </div>
+                        ) : null}
+
+                        <p className="mt-1 text-[11.5px] leading-relaxed text-ink">{plain(def.summary)}</p>
+                        <p className="mt-1 text-[11px] leading-relaxed text-ink-2">{plain(def.detail)}</p>
 
                         {def.clauses.length > 0 ? (
-                          <div className="mt-3 grid gap-2 rounded-[6px] border border-hairline/70 bg-paper/45 px-3 py-2.5 sm:grid-cols-2">
+                          <div className="mt-2.5 space-y-1.5 rounded-[6px] border border-hairline/70 bg-paper/45 px-2.5 py-2">
                             {def.clauses.map((clause) => (
                               <div key={clause.short}>
                                 <div className="flex flex-wrap items-baseline gap-1.5">
-                                  <span className="rounded-[3px] border border-hairline bg-panel px-1.5 py-[1px] text-[9.5px] font-medium text-ink">
+                                  <span className="rounded-[3px] border border-hairline bg-panel px-1.5 py-[1px] text-[9px] font-medium text-ink">
                                     {clause.short}
                                   </span>
-                                  <span className="text-[10.5px] text-ink">{clause.full}</span>
+                                  <span className="text-[10px] text-ink">{clause.full}</span>
                                 </div>
-                                <div lang="th" className="mt-0.5 text-[10px] text-ink-2">
+                                <div lang="th" className="mt-0.5 text-[9.5px] text-ink-2">
                                   {clause.th}
                                 </div>
                               </div>
@@ -202,7 +219,7 @@ export function LawsView() {
                         ) : null}
 
                         {linkedSwitches.length > 0 ? (
-                          <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                          <div className="mt-2.5 space-y-2">
                             {linkedSwitches.map((q) => (
                               <InterpretationSwitch key={q.id} question={q} showQuestion />
                             ))}
@@ -218,38 +235,38 @@ export function LawsView() {
         </div>
 
         {/* Legal interpretations log */}
-        <section className="mt-12 border-t border-hairline pt-6">
-          <h2 className="text-[15px] font-semibold text-ink">
+        <section className="mt-8 border-t border-hairline pt-4">
+          <h2 className="text-[12.5px] font-semibold text-ink">
             Legal Interpretation Notes ({QUESTIONS.length})
           </h2>
-          <p className="mt-1 text-[11.5px] text-ink-2">
-            Where Bangkok statutes leave legitimate room for interpretation, every engineering call is documented below.
+          <p className="mt-0.5 text-[10.5px] text-ink-2">
+            Every engineering call where Bangkok statutes leave room for interpretation.
           </p>
-          <div className="mt-3 divide-y divide-hairline/70 rounded-[10px] border border-hairline bg-panel">
+          <div className="mt-2 divide-y divide-hairline/70">
             {QUESTIONS.map((q) => (
-              <div key={q.id} className="px-4 py-3 sm:px-5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="num text-[10px] text-ink-2">#{q.id}</span>
-                  <span className="text-[12px] font-medium text-ink">{q.question}</span>
+              <div key={q.id} className="py-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="num text-[9.5px] text-ink-2">#{q.id}</span>
+                  <span className="text-[11px] font-medium text-ink">{q.question}</span>
                   <Chip tone={q.status === 'resolved' ? 'pass' : 'flag'}>
                     {q.status === 'resolved' ? 'Resolved' : 'Engine call'}
                   </Chip>
                 </div>
-                <p className="mt-1 text-[11px] leading-relaxed text-ink-2">{q.call}</p>
+                <p className="mt-1 text-[10.5px] leading-relaxed text-ink-2">{q.call}</p>
               </div>
             ))}
           </div>
         </section>
 
-        <footer className="mt-8 border-t border-hairline pt-4 text-[11px] leading-relaxed text-ink-2">
+        <footer className="mt-6 border-t border-hairline pt-3 text-[10.5px] leading-relaxed text-ink-2">
           <p className="font-medium text-ink">
             Indicative feasibility study only — not a building permit decision.
           </p>
           <p className="mt-1">
-            {meta.provenance ?? 'Data: BMA CPUD 2556; OpenStreetMap (ODbL).'} Confirm any development with the Bangkok Metropolitan Administration (BMA) and relevant authorities.
+            {meta.provenance ?? 'Data: BMA CPUD 2556; OpenStreetMap (ODbL).'} Confirm any development with the Bangkok Metropolitan Administration (BMA).
           </p>
         </footer>
       </div>
-    </div>
+    </aside>
   );
 }

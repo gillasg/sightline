@@ -10,9 +10,8 @@ const TYPES: BuildingType[] = ['condo', 'hotel', 'office', 'retail'];
 const TYPE_OPTIONS = TYPES.map((t) => ({ value: t, label: BUILDING_TYPE_LABEL[t] }));
 
 const MODES: { value: Mode; label: string; short: string }[] = [
-  { value: 'allowed', label: 'Allowed Envelope', short: 'Envelope' },
   { value: 'concepts', label: 'Concept Designs', short: 'Concepts' },
-  { value: 'laws', label: 'Laws & Plan', short: 'Laws' },
+  { value: 'allowed', label: 'Allowed Envelope', short: 'Envelope' },
 ];
 
 function SitePicker({ touch }: { touch?: boolean }) {
@@ -124,7 +123,7 @@ function ModeSwitch({ full, touch }: { full?: boolean; touch?: boolean }) {
 
   const pickMode = (next: Mode) => {
     setMode(next);
-    if (next !== 'laws' && view === 'map') {
+    if (view === 'map') {
       setView('3d');
     }
   };
@@ -139,7 +138,7 @@ function ModeSwitch({ full, touch }: { full?: boolean; touch?: boolean }) {
       )}
     >
       {MODES.map((m) => {
-        const active = mode === m.value && (view === '3d' || m.value === 'laws');
+        const active = mode === m.value && view === '3d';
         return (
           <button
             key={m.value}
@@ -170,17 +169,17 @@ export function TopBar() {
   const buildingType = useApp((s) => s.buildingType);
   const setBuildingType = useApp((s) => s.setBuildingType);
   const setView = useApp((s) => s.setView);
-  const setMode = useApp((s) => s.setMode);
-  const mode = useApp((s) => s.mode);
+  const lawsOpen = useApp((s) => s.lawsOpen);
+  const setLawsOpen = useApp((s) => s.setLawsOpen);
 
   const goHome = () => {
-    if (mode === 'laws') setMode('allowed');
+    setLawsOpen(false);
     setView('map');
   };
 
   return (
     <header className="pointer-events-auto relative z-30 border-b border-hairline/90 bg-panel/95 backdrop-blur-md">
-      {/* Desktop: slim calm 3-zone top bar (4 anchors, zero box soup) */}
+      {/* Desktop: slim calm 3-zone top bar */}
       <div className="hidden h-[48px] grid-cols-[1fr_auto_1fr] items-center gap-3 px-4 lg:grid">
         <div className="flex min-w-0 items-center gap-2">
           <button
@@ -199,13 +198,26 @@ export function TopBar() {
           <ModeSwitch />
         </div>
 
-        <div className="flex items-center justify-end">
+        <div className="flex items-center justify-end gap-2">
           <Segmented
             value={buildingType}
             options={TYPE_OPTIONS}
             onChange={setBuildingType}
             ariaLabel="Building type"
           />
+          <button
+            type="button"
+            aria-pressed={lawsOpen}
+            onClick={() => setLawsOpen(!lawsOpen)}
+            className={cn(
+              'sl-focus inline-flex h-[30px] shrink-0 items-center whitespace-nowrap rounded-[6px] border px-2.5 text-[11px] font-medium transition-colors',
+              lawsOpen
+                ? 'border-ink bg-ink text-panel'
+                : 'border-hairline bg-panel text-ink-2 hover:bg-paper hover:text-ink',
+            )}
+          >
+            Laws &amp; Plan
+          </button>
         </div>
       </div>
 
@@ -232,6 +244,19 @@ export function TopBar() {
           >
             <span>{BUILDING_TYPE_LABEL[buildingType]}</span>
             <span aria-hidden="true" className="text-[9px] text-ink-2">▾</span>
+          </button>
+          <button
+            type="button"
+            aria-pressed={lawsOpen}
+            onClick={() => setLawsOpen(!lawsOpen)}
+            className={cn(
+              'sl-focus inline-flex h-9 shrink-0 items-center whitespace-nowrap rounded-[6px] border px-2.5 text-[11px] font-medium',
+              lawsOpen
+                ? 'border-ink bg-ink text-panel'
+                : 'border-hairline bg-panel text-ink-2 hover:text-ink',
+            )}
+          >
+            Laws
           </button>
         </div>
         <div className="mt-2">

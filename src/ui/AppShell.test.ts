@@ -41,16 +41,25 @@ describe('AppShell', () => {
     expect(html).toContain('15:00');
   });
 
-  it('renders Concept Designs with strategy metrics and bottom concept switcher', () => {
+  it('renders Concept Designs with Max-Yield Tower, Tune massing, and bottom concept switcher', () => {
     const html = renderWithState({ view: '3d', mode: 'concepts', hasEntered3D: true });
     expect(html).toContain('Selected strategy');
+    expect(html).toContain('Max-Yield Tower');
+    expect(html).not.toContain('Sukhumvit Tower');
     expect(html).toContain('Compliance checklist');
     expect(html).toContain('Tune massing');
     expect(html).toContain('Compare');
   });
 
-  it('renders the full Laws & Plan view organized by the four Bangkok statutes', () => {
-    const html = renderWithState({ mode: 'laws', hasEntered3D: true });
+  it('renders the wall-footprint notice and +6 m lot margin CTA when studying a picked building', () => {
+    const html = renderWithState({ view: '3d', mode: 'concepts', hasEntered3D: true, plotFromBuilding: true });
+    expect(html).toContain('wall footprint');
+    expect(html).toContain('+6 m lot margin');
+  });
+
+  it('renders the docked Laws & Plan drawer organized by the four Bangkok statutes', () => {
+    const html = renderWithState({ view: '3d', lawsOpen: true, hasEntered3D: true });
+    expect(html).toContain('data-testid="laws-drawer"');
     expect(html).toContain('Bangkok Comprehensive Plan B.E. 2556');
     expect(html).toContain('Ministerial Regulation No. 55');
     expect(html).toContain('Ministerial Regulation No. 33 &amp; 50');

@@ -18,9 +18,13 @@ export interface PresetInfo {
   shows: string;
 }
 
+const DISPLAY_NAME: Partial<Record<PresetPlot['id'], string>> = {
+  soi22: 'Sukhumvit Soi 22',
+};
+
 export const PRESETS: PresetInfo[] = PRESET_ORDER.map((id) => ({
   id,
-  name: DATA_PRESETS.find((p) => p.id === id)!.name,
+  name: DISPLAY_NAME[id] ?? DATA_PRESETS.find((p) => p.id === id)!.name,
   shows: DATA_PRESETS.find((p) => p.id === id)!.shows,
 }));
 

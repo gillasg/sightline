@@ -14,6 +14,7 @@ import { RULE_BY_ID } from '../../law/rules';
 import { buildChecklist } from '../registry';
 import { cn } from '../cn';
 import {
+  displayConceptName,
   formatArea,
   formatCheckComparison,
   formatFar,
@@ -28,6 +29,7 @@ import {
   scheduleLines,
   shortConceptName,
 } from '../format';
+import { BuildingFootprintNotice } from '../components/Notices';
 import { Accordion, EmptyHint, MoreDetails, SectionTitle } from '../components/Primitives';
 import { StatuteLink } from '../components/StatuteLink';
 import { UnitsAssumptionsFooter } from '../components/UnitsAssumptionsFooter';
@@ -685,12 +687,13 @@ export function ConceptsPanel() {
   if (!selected || !selected.schedule) {
     return (
       <div>
+        <BuildingFootprintNotice />
         <EmptyHint>No standard strategy fits this plot shape and road width. Adjust the plot or inspect Allowed Envelope.</EmptyHint>
         {unfit.length > 0 ? (
           <div className="mt-2 divide-y divide-hairline/70">
             {unfit.map((c) => (
               <div key={c.id} className="py-2">
-                <div className="text-[11.5px] font-medium text-ink">{c.name}</div>
+                <div className="text-[11.5px] font-medium text-ink">{displayConceptName(c.name)}</div>
                 <div className="mt-0.5 text-[10.5px] text-ink-2">{plain(c.reason ?? 'Does not fit on this plot.')}</div>
               </div>
             ))}
@@ -708,6 +711,8 @@ export function ConceptsPanel() {
 
   return (
     <div>
+      <BuildingFootprintNotice />
+
       {/* Mobile strategy picker fallback (desktop uses floating bottom strip) */}
       <div className="mb-3 flex gap-1.5 overflow-x-auto pb-1 lg:hidden">
         {fitted.map((c) => (
@@ -734,7 +739,7 @@ export function ConceptsPanel() {
         </div>
 
         <h2 className="mt-1 text-[18px] font-semibold leading-tight tracking-[-0.015em] text-ink">
-          {selected.name}
+          {displayConceptName(selected.name)}
         </h2>
         <p className="mt-1 text-[11.5px] leading-snug text-ink-2">{conceptTagline(activeConcept)}</p>
 
@@ -752,7 +757,6 @@ export function ConceptsPanel() {
           <MetricCell
             label="Units / Keys"
             value={formatUnits(schedule.units, schedule.unitsLabel)}
-            sub={BEST_FOR[selected.id] ? undefined : undefined}
           />
           <MetricCell
             label="Parking"
@@ -762,13 +766,13 @@ export function ConceptsPanel() {
         </div>
       </section>
 
+      <TunerAccordion key={selected.id} conceptId={selected.id} />
+
       {selectedCheck ? (
         <Checklist check={selectedCheck} concept={activeConcept} />
       ) : (
         <EmptyHint>Running independent compliance check…</EmptyHint>
       )}
-
-      <TunerAccordion key={selected.id} conceptId={selected.id} />
 
       <Accordion label="Floor-area split & schedule">
         <FarSplit schedule={schedule} />
@@ -789,7 +793,7 @@ export function ConceptsPanel() {
           <div className="divide-y divide-hairline/70">
             {unfit.map((c) => (
               <div key={c.id} className="py-2 first:pt-0">
-                <div className="text-[11px] font-medium text-ink">{c.name}</div>
+                <div className="text-[11px] font-medium text-ink">{displayConceptName(c.name)}</div>
                 <div className="mt-0.5 text-[10px] leading-snug text-ink-2">
                   {plain(c.reason ?? 'Could not fit a legal building on this plot.')}
                 </div>

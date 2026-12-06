@@ -11,7 +11,6 @@ import {
   extrudePolygons, extrudeRing, floorLineSegments, lineSegmentsGeometry, multiPolygonContourSegments, planarGeometry } from './geometry';
 import type { ViewMaterials } from './materials';
 import { constantAttribute } from './facade';
-import type { Polygon, Ring, Vec2 } from '../contracts/geometry';
 
 export interface PinLabel {
   ruleId: RuleId;
@@ -152,24 +151,6 @@ export class ConceptLayer {
           floorPairs.push(...floorLineSegments(prism.footprint.outer, focus, prism.z0, prism.z1, prism.floors, prism.footprint.holes));
         }
       }
-      // 10 × 10 m open roof deck (MR 33 ข้อ 29) on high-rise roofs
-      if (!ghost && building.roofDeck && building.roofDeck.length >= 3) {
-        const dg = planarGeometry([{ outer: building.roofDeck, holes: [] }], focus, building.roofZ + 0.06);
-        if (dg) {
-          const deck = new THREE.Mesh(dg, materials.roofDeck);
-          deck.renderOrder = 8;
-          this.group.add(deck);
-        }
-        const outline = multiPolygonContourSegments([{ outer: building.roofDeck, holes: [] }], focus, building.roofZ + 0.08);
-        // the 10 × 10 m open roof deck (MR 33 ข้อ 29, aerial escape): an inset frame and an H
-        if (building.roofDeck.length === 4) this.addRoofMark(building.roofDeck, building.roofZ + 0.07, focus, materials);
-        const og = lineSegmentsGeometry(outline);
-        if (og) {
-          const l = new THREE.LineSegments(og, materials.conceptEdge);
-          l.renderOrder = 9;
-          this.group.add(l);
-        }
-      }
     }
 
     if (!ghost && floorPairs.length > 0) {
@@ -209,31 +190,6 @@ export class ConceptLayer {
     const lines = new THREE.LineSegments(edges, ghost ? materials.cardEdge : materials.conceptEdge);
     lines.renderOrder = ghost ? 3 : 7;
     this.group.add(lines);
-  }
-
-  /** Painted refuge-deck marking: a frame inset 0.6 m and a 4 m H, oriented with the deck. */
-  private addRoofMark(d: Ring, z: number, focus: Focus, materials: ViewMaterials): void {
-    const c: Vec2 = [(d[0][0] + d[1][0] + d[2][0] + d[3][0]) / 4, (d[0][1] + d[1][1] + d[2][1] + d[3][1]) / 4];
-    const ul = Math.hypot(d[1][0] - d[0][0], d[1][1] - d[0][1]) || 1;
-    const vl = Math.hypot(d[3][0] - d[0][0], d[3][1] - d[0][1]) || 1;
-    const u: Vec2 = [(d[1][0] - d[0][0]) / ul, (d[1][1] - d[0][1]) / ul];
-    const v: Vec2 = [(d[3][0] - d[0][0]) / vl, (d[3][1] - d[0][1]) / vl];
-    const P = (a: number, b: number): Vec2 => [c[0] + u[0] * a + v[0] * b, c[1] + u[1] * a + v[1] * b];
-    const rect = (a0: number, b0: number, a1: number, b1: number): Ring => [P(a0, b0), P(a1, b0), P(a1, b1), P(a0, b1)];
-    const hu = ul / 2 - 0.6;
-    const hv = vl / 2 - 0.6;
-    const t = 0.28;
-    const polys: Polygon[] = [
-      { outer: rect(-hu, -hv, hu, hv), holes: [rect(-hu + t, -hv + t, hu - t, hv - t)] },
-      { outer: rect(-1.5, -2, -0.95, 2), holes: [] },
-      { outer: rect(0.95, -2, 1.5, 2), holes: [] },
-      { outer: rect(-0.95, -0.27, 0.95, 0.27), holes: [] },
-    ];
-    const g = planarGeometry(polys, focus, z);
-    if (!g) return;
-    const mesh = new THREE.Mesh(g, materials.roofMark);
-    mesh.renderOrder = 9;
-    this.group.add(mesh);
   }
 
   /**

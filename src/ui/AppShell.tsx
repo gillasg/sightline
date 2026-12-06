@@ -28,35 +28,32 @@ export function AppShell(props: { viewport?: ReactNode }) {
   const { viewport } = props;
   const result = useApp((s) => s.result);
   const view = useApp((s) => s.view);
-  const mode = useApp((s) => s.mode);
+  const lawsOpen = useApp((s) => s.lawsOpen);
 
-  const in3D = view === '3d' && mode !== 'laws';
+  const in3D = view === '3d';
 
   return (
     <div className="sightline-app relative h-dvh w-full overflow-hidden bg-paper text-ink">
-      {/* The 3D viewport owns the full background canvas. */}
+      {/* The 3D viewport owns the full background canvas once entered. */}
       <div data-slot="viewport" className="absolute inset-0 z-0">
         {viewport}
       </div>
 
       {/* 2D Map-First Landing / Plot Selector */}
-      {view === 'map' && mode !== 'laws' ? (
+      {view === 'map' ? (
         <Suspense fallback={<MapLoading />}>
           <MapView />
         </Suspense>
       ) : null}
 
-      {/* Top-level Laws & Plan View */}
-      {mode === 'laws' ? <LawsView /> : null}
-
-      {/* Top Chrome + Floating Right Inspector */}
+      {/* Top Chrome + Floating Right Inspector (hidden when docked Laws drawer occupies the right column) */}
       <div className="pointer-events-none absolute inset-0 z-30 flex flex-col">
         <div data-chrome="top">
           <TopBar />
           <Notices />
         </div>
 
-        {in3D ? (
+        {in3D && !lawsOpen ? (
           <div className="relative flex min-h-0 flex-1 justify-end p-3">
             <aside
               data-chrome="right"
@@ -74,13 +71,16 @@ export function AppShell(props: { viewport?: ReactNode }) {
         ) : null}
       </div>
 
+      {/* Docked Right-Edge Laws & Plan Drawer (flush to bottom of TopBar) */}
+      {lawsOpen ? <LawsView /> : null}
+
       {/* Floating Bottom-Center 3D Toolbar, Explicit Pick Card, Compare Overlay, Mobile Sheet */}
       {in3D ? (
         <>
           <CanvasToolbar />
           <BuildingCard />
           <CompareOverlay />
-          <BottomSheet />
+          {!lawsOpen ? <BottomSheet /> : null}
         </>
       ) : null}
     </div>

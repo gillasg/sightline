@@ -92,8 +92,10 @@ function ToolAndCameraPill() {
 
   const btn = (active: boolean) =>
     cn(
-      'sl-focus inline-flex h-[30px] items-center whitespace-nowrap rounded-full px-2.5 text-[11px] transition-colors',
-      active ? 'bg-ink font-medium text-panel' : 'text-ink-2 hover:bg-paper hover:text-ink',
+      'sl-focus inline-flex h-[30px] items-center whitespace-nowrap rounded-full px-2.5 text-[11px]',
+      active
+        ? 'bg-ink font-medium text-panel'
+        : 'bg-transparent font-normal text-ink/75 hover:bg-paper hover:text-ink',
     );
 
   return (
@@ -252,13 +254,15 @@ function ConceptSwitcherStrip() {
 export function CanvasToolbar() {
   const mode = useApp((s) => s.mode);
   const tool = useApp((s) => s.tool);
-
-  if (mode === 'laws') return null;
+  const lawsOpen = useApp((s) => s.lawsOpen);
 
   return (
     <div
       data-chrome="bottom"
-      className="pointer-events-none fixed bottom-4 left-3 right-3 z-20 flex flex-col items-center gap-2 max-lg:bottom-[124px] lg:left-4 lg:right-[348px]"
+      className={cn(
+        'pointer-events-none fixed bottom-4 left-3 right-3 z-20 flex flex-col items-center gap-2 max-lg:bottom-[124px] lg:left-4',
+        lawsOpen ? 'lg:right-[408px]' : 'lg:right-[348px]',
+      )}
     >
       {tool === 'pick' ? (
         <div className="pointer-events-none rounded-full border border-hairline bg-panel/92 px-3 py-1 text-[10.5px] text-ink shadow-sm backdrop-blur-md">

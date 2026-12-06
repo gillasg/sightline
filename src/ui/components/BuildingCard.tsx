@@ -84,13 +84,13 @@ export function BuildingCard() {
           type="button"
           disabled={disabled}
           onClick={() => {
-            setPlot(study.ring, { commit: true });
+            setPlot(study.ring, { commit: true, fromBuilding: true });
             setPick(null);
             setTool('orbit');
           }}
           className="sl-focus inline-flex min-h-[38px] flex-1 items-center justify-center rounded-[6px] bg-ink px-3 text-[11px] font-medium text-panel transition-colors hover:bg-ink/90 disabled:cursor-not-allowed disabled:bg-hairline disabled:text-ink-2 lg:min-h-[30px]"
         >
-          Use as study plot
+          Pick building
         </button>
         <button
           type="button"

@@ -242,10 +242,14 @@ export function scheduleLines(
   return lines;
 }
 
-/** Short labels for the compare table. */
+/** Location-neutral display title for concept strategies (applies to fixtures and live solves). */
+export function displayConceptName(name: string): string {
+  return name.replace(/^Sukhumvit\s+Tower$/i, 'Max-Yield Tower');
+}
+
+/** Short labels for the compare table and concept switcher chips. */
 export function shortConceptName(name: string): string {
-  return name
-    .replace(/^Sukhumvit\s+/i, '')
+  return displayConceptName(name)
     .replace(/^Low-Rise\s+/i, '')
     .replace(/^Slim Point Tower$/i, 'Slim Tower')
     .replace(/^Courtyard (Mid-Rise|Retail)$/i, 'Courtyard')

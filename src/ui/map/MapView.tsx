@@ -198,7 +198,7 @@ export default function MapView() {
   const setPlot = useApp((s) => s.setPlot);
   const setPreset = useApp((s) => s.setPreset);
   const setView = useApp((s) => s.setView);
-  const setMode = useApp((s) => s.setMode);
+  const setLawsOpen = useApp((s) => s.setLawsOpen);
 
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<MapLibreMap | null>(null);
@@ -245,17 +245,17 @@ export default function MapView() {
   }, [mapStartDraw, clearMapStartDraw]);
 
   const enter3DWithPlot = useCallback(
-    (ring: Ring) => {
-      setPlot(ring, { commit: true });
+    (ring: Ring, fromBuilding = false) => {
+      setPlot(ring, { commit: true, fromBuilding });
       setDrawing(false);
       setHint(null);
       verticesRef.current = [];
       setVertexCount(0);
       setDrawVersion((v) => v + 1);
-      if (useApp.getState().mode === 'laws') setMode('allowed');
+      setLawsOpen(false);
       setView('3d');
     },
-    [setMode, setPlot, setView],
+    [setLawsOpen, setPlot, setView],
   );
 
   const finish = useCallback(() => {
@@ -303,10 +303,10 @@ export default function MapView() {
   const pickPreset = useCallback(
     (id: PresetPlot['id']) => {
       setPreset(id);
-      if (useApp.getState().mode === 'laws') setMode('allowed');
+      setLawsOpen(false);
       setView('3d');
     },
-    [setMode, setPreset, setView],
+    [setLawsOpen, setPreset, setView],
   );
 
   const goTo = useCallback((h: SearchHit) => {
@@ -338,9 +338,13 @@ export default function MapView() {
     const dataBase = import.meta.env.BASE_URL;
     let tilesTimer = 0;
     let alive = true;
+    let layersAdded = false;
+    const rafResize = window.requestAnimationFrame(() => {
+      if (alive) map.resize();
+    });
 
     const refreshVisibleBuildings = () => {
-      if (!alive || !map.isStyleLoaded()) return;
+      if (!alive || !map.getSource('bma-buildings')) return;
       if (map.getZoom() < 14.5) {
         buildingsByIdRef.current = new Map();
         setSource(map, 'bma-buildings', EMPTY_FC);
@@ -378,7 +382,10 @@ export default function MapView() {
       tilesTimer = window.setTimeout(refreshVisibleBuildings, 160);
     };
 
-    map.on('load', () => {
+    const setupLayers = () => {
+      if (!alive || layersAdded || map.getSource('zones')) return;
+      layersAdded = true;
+
       // 1. Zone Y.10 boundary patches
       map.addSource('zones', { type: 'geojson', data: EMPTY_FC });
       map.addLayer({
@@ -471,10 +478,15 @@ export default function MapView() {
         })
         .catch(() => undefined);
 
+      map.resize();
       refreshVisibleBuildings();
       setReady(true);
       setMapError(null);
-    });
+    };
+
+    map.on('style.load', setupLayers);
+    map.on('load', setupLayers);
+    if (map.isStyleLoaded()) setupLayers();
 
     map.on('moveend', () => {
       const c = map.getCenter();
@@ -547,7 +559,7 @@ export default function MapView() {
           /* allow if site resolution fails */
         }
       }
-      enter3DWithPlot(study.ring);
+      enter3DWithPlot(study.ring, true);
     });
 
     map.on('dblclick', (event) => {
@@ -558,6 +570,7 @@ export default function MapView() {
 
     return () => {
       alive = false;
+      window.cancelAnimationFrame(rafResize);
       window.clearTimeout(tilesTimer);
       map.remove();
       mapRef.current = null;
@@ -620,7 +633,7 @@ export default function MapView() {
       {/* Minimal, calm floating entry / draw card (top-left, never a blocking modal) */}
       <div
         data-testid="map-entry-card"
-        className="pointer-events-auto absolute left-3 top-[60px] z-[6] w-[min(336px,calc(100vw-24px))] rounded-[12px] border border-hairline bg-panel/96 p-4 shadow-[0_12px_36px_rgba(28,25,23,0.12)] backdrop-blur-md lg:left-4 lg:top-[64px]"
+        className="pointer-events-auto absolute left-3 top-[116px] z-[6] w-[min(336px,calc(100vw-24px))] rounded-[12px] border border-hairline bg-panel/96 p-3 shadow-[0_12px_36px_rgba(28,25,23,0.12)] backdrop-blur-md lg:left-4 lg:top-[64px] lg:p-4"
       >
         {drawing ? (
           <div>

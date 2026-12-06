@@ -58,3 +58,31 @@ export function Notices() {
     </div>
   );
 }
+
+/**
+ * Shown at the top of the inspector (and in the "no strategy fits" state) when the
+ * study plot came from clicking an existing building's wall footprint rather than its full lot.
+ */
+export function BuildingFootprintNotice() {
+  const plotFromBuilding = useApp((s) => s.plotFromBuilding);
+  const expandBuildingLot = useApp((s) => s.expandBuildingLot);
+  if (!plotFromBuilding) return null;
+
+  return (
+    <div
+      data-testid="building-footprint-notice"
+      className="mb-3.5 rounded-[8px] border border-hairline bg-paper/65 px-3 py-2.5"
+    >
+      <p className="text-[11px] leading-[1.4] text-ink-2">
+        Showing the building&apos;s wall footprint, not its full land lot. Drag corners outward to include the yard — older towers may also predate current Zone Y.10 rules.
+      </p>
+      <button
+        type="button"
+        onClick={() => expandBuildingLot(6)}
+        className="sl-focus mt-2 inline-flex h-[28px] items-center rounded-[5px] border border-ink/75 bg-panel px-2.5 text-[11px] font-medium text-ink transition-colors hover:bg-ink hover:text-panel"
+      >
+        +6 m lot margin
+      </button>
+    </div>
+  );
+}

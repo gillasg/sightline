@@ -20,6 +20,7 @@ import {
   zoneDisplay,
 } from '../format';
 import { RoadChips } from '../components/RoadChips';
+import { BuildingFootprintNotice } from '../components/Notices';
 import { Accordion, Chip, EmptyHint, SectionTitle } from '../components/Primitives';
 import { StatuteLink } from '../components/StatuteLink';
 import { UnitsAssumptionsFooter } from '../components/UnitsAssumptionsFooter';
@@ -172,6 +173,12 @@ function HeroSummary() {
             : 'No height ceiling'}
       </div>
 
+      {farBound ? (
+        <p className="mt-1 text-[10.5px] leading-snug text-ink-2">
+          Full-plate envelope — a slimmer tower or split blocks in Concept Designs can rise taller.
+        </p>
+      ) : null}
+
       <p data-testid="takeaway" className="mt-2.5 text-[12px] leading-[1.45] text-ink">
         {envelopeTakeaway({
           floors: env.floors,
@@ -233,6 +240,9 @@ function RuleRowItem({
   const canSpot = spotlightable(def.id);
   const firstClause = def.clauses[0];
 
+  const oneLineExplanation =
+    explain && PLAIN_RULE[def.id] ? PLAIN_RULE[def.id]!(roadName) : plain(app.value);
+
   return (
     <div
       data-rule={def.id}
@@ -244,65 +254,26 @@ function RuleRowItem({
         isOff && 'opacity-80',
       )}
     >
-      <div className="flex items-start justify-between gap-2">
+      {/* Line 1: Rule name + inline statute link + right-aligned cuts impact + toggle */}
+      <div className="flex items-center gap-1.5">
         <button
           type="button"
           aria-pressed={isFocus}
           onClick={() => setFocusRule(isFocus ? null : def.id)}
           onFocus={canSpot ? () => setHoverRule(def.id) : undefined}
           onBlur={() => setHoverRule(null)}
-          className="sl-focus min-w-0 flex-1 text-left"
-        >
-          <div className="flex items-baseline gap-1.5">
-            <span
-              className={cn(
-                'truncate text-[12px] font-medium leading-snug',
-                isOff ? 'text-fail line-through decoration-fail/50' : 'text-ink',
-              )}
-            >
-              {def.title}
-            </span>
-            {cost !== null && cost >= 0.5 ? (
-              <span className="num ml-auto shrink-0 text-[10.5px] font-medium text-fail">
-                −{formatArea(cost, unit)}
-              </span>
-            ) : null}
-          </div>
-
-          {explain && PLAIN_RULE[def.id] ? (
-            <p className="mt-0.5 text-[11px] leading-snug text-ink-2">{PLAIN_RULE[def.id]!(roadName)}</p>
-          ) : (
-            <p className="num mt-0.5 truncate text-[10.5px] leading-snug text-ink-2">{plain(app.value)}</p>
-          )}
-        </button>
-
-        <button
-          type="button"
-          role="switch"
-          aria-checked={!isOff}
-          aria-label={`${def.title}: ${isOff ? 'ignored (what-if)' : 'applied'}`}
-          title={isOff ? 'Re-enable this rule' : 'Switch off to preview what-if impact'}
-          onClick={() => toggleRuleOff(def.id)}
-          className="sl-focus mt-0.5 flex h-6 shrink-0 items-center"
+          className="sl-focus min-w-0 truncate text-left"
         >
           <span
-            aria-hidden="true"
             className={cn(
-              'relative inline-block h-[16px] w-[28px] rounded-full border transition-colors',
-              isOff ? 'border-fail/60 bg-fail/15' : 'border-ink/80 bg-ink',
+              'text-[12px] font-medium leading-snug',
+              isOff ? 'text-fail line-through decoration-fail/50' : 'text-ink',
             )}
           >
-            <span
-              className={cn(
-                'absolute top-[2px] h-[10px] w-[10px] rounded-full transition-all',
-                isOff ? 'left-[2px] bg-fail' : 'left-[14px] bg-panel',
-              )}
-            />
+            {def.title}
           </span>
         </button>
-      </div>
 
-      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
         {firstClause ? (
           <StatuteLink
             ruleId={def.id}
@@ -310,16 +281,58 @@ function RuleRowItem({
             title={`${firstClause.full} — open in Laws & Plan`}
           />
         ) : !def.isLaw ? (
-          <Chip tone="plain">Design check</Chip>
+          <Chip tone="plain">Design</Chip>
         ) : null}
-        {explain ? (
-          <span className="num truncate text-[10px] text-ink-2/85">{plain(app.value)}</span>
-        ) : null}
-        {app.status === 'binding' && !isOff ? (
-          <span className="ml-auto text-[9.5px] font-medium text-ink">Binding</span>
-        ) : null}
-        {isOff ? <span className="ml-auto text-[9.5px] font-medium text-fail">Ignored</span> : null}
+
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          {cost !== null && cost >= 0.5 ? (
+            <span
+              title="Floor area removed by this rule"
+              className="num text-[10.5px] font-medium text-fail"
+            >
+              cuts {formatArea(cost, unit)}
+            </span>
+          ) : isOff ? (
+            <span className="text-[10px] font-medium text-fail">Ignored</span>
+          ) : app.status === 'binding' ? (
+            <span className="text-[10px] font-medium text-ink-2">Binding</span>
+          ) : null}
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!isOff}
+            aria-label={`${def.title}: ${isOff ? 'ignored (what-if)' : 'applied'}`}
+            title={isOff ? 'Re-enable this rule' : 'Switch off to preview what-if impact'}
+            onClick={() => toggleRuleOff(def.id)}
+            className="sl-focus flex h-6 shrink-0 items-center"
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                'relative inline-block h-[16px] w-[28px] rounded-full border transition-colors',
+                isOff ? 'border-fail/60 bg-fail/15' : 'border-ink/80 bg-ink',
+              )}
+            >
+              <span
+                className={cn(
+                  'absolute top-[2px] h-[10px] w-[10px] rounded-full transition-all',
+                  isOff ? 'left-[2px] bg-fail' : 'left-[14px] bg-panel',
+                )}
+              />
+            </span>
+          </button>
+        </div>
       </div>
+
+      {/* Line 2: Single merged plain-English sentence */}
+      <button
+        type="button"
+        onClick={() => setFocusRule(isFocus ? null : def.id)}
+        className="sl-focus mt-0.5 block w-full text-left text-[11px] leading-snug text-ink-2"
+      >
+        {oneLineExplanation}
+      </button>
     </div>
   );
 }
@@ -409,6 +422,7 @@ export function AllowedPanel() {
 
   return (
     <div>
+      <BuildingFootprintNotice />
       <HeroSummary />
 
       <section className="border-t border-hairline/80 py-4">
