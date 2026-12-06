@@ -11,12 +11,16 @@ import type { Focus } from './frame';
 import { prismGeometry, roadRibbonGeometry } from './geometry';
 import type { ViewMaterials } from './materials';
 import { disposeObject } from './geometry';
+import { constantAttribute } from './facade';
+import { buildStreetLayer } from './streetLayer';
 
 const TILE = 250;
 
 export interface ContextRoad {
   centreline: Vec2[];
   width: number;
+  /** English road name, painted on the surface near the plot. */
+  name?: string;
 }
 
 export interface ContextLayerOptions {
@@ -73,6 +77,7 @@ export function buildContextLayer(
     const height = Math.max(0.8, Math.min(320, b.height));
     const g = prismGeometry(b.footprint, focus, 0, height);
     if (!g) continue;
+    constantAttribute(g, 'aTop', [height]);
     const [cx, cy] = b.footprint[0];
     const key = tileKey(cx, cy);
     let bucket = tiles.get(key);
@@ -132,12 +137,16 @@ export function buildContextLayer(
     }
   }
 
+  const streets = roads.length > 0 ? buildStreetLayer(roads, focus) : null;
+  if (streets) group.add(streets.group);
+
   const buildingTotal = buildingCount;
   return {
     group,
     buildingCount: buildingTotal,
     triangles: Math.round(triangles),
     dispose() {
+      streets?.dispose();
       disposeObject(group);
       group.removeFromParent();
     },

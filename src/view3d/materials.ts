@@ -4,6 +4,7 @@
  * reused across result rebuilds; only geometries are replaced.
  */
 import * as THREE from 'three';
+import { patchFacade, patchGroundAO } from './facade';
 
 export const COLORS = {
   paper: 0xf4efe6,
@@ -140,6 +141,11 @@ export class ViewMaterials {
   readonly spotRedEdge: THREE.LineBasicMaterial;
   readonly spotRedFaint: THREE.MeshBasicMaterial;
   readonly spotSage: THREE.MeshBasicMaterial;
+  /** Studio-model trees: faceted sage foam crowns on thin basswood trunks. */
+  readonly treeCrown: THREE.MeshStandardMaterial;
+  readonly treeTrunk: THREE.MeshStandardMaterial;
+  /** Roof refuge deck marking (frame + H), painted ink. */
+  readonly roofMark: THREE.MeshBasicMaterial;
   readonly spotInk: THREE.MeshBasicMaterial;
 
   constructor() {
@@ -152,6 +158,9 @@ export class ViewMaterials {
     this.spotRedFaint = new THREE.MeshBasicMaterial({ color: COLORS.fail, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
     this.spotSage = new THREE.MeshBasicMaterial({ color: COLORS.pass, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
     this.spotInk = new THREE.MeshBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    this.treeCrown = new THREE.MeshStandardMaterial({ color: 0xa7b496, roughness: 1, metalness: 0, flatShading: true });
+    this.treeTrunk = new THREE.MeshStandardMaterial({ color: 0x9a8c74, roughness: 1, metalness: 0 });
+    this.roofMark = new THREE.MeshBasicMaterial({ color: COLORS.ink2, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.envelope = new THREE.MeshStandardMaterial({
       color: COLORS.envelope,
       roughness: 1,
@@ -190,6 +199,7 @@ export class ViewMaterials {
       opacity: 0.3,
     });
     this.card = new THREE.MeshStandardMaterial({ color: COLORS.card, roughness: 1, metalness: 0 });
+    patchGroundAO(this.card);
     this.cardEdge = new THREE.LineBasicMaterial({
       color: COLORS.ink,
       transparent: true,
@@ -217,6 +227,9 @@ export class ViewMaterials {
       metalness: 0,
     });
     this.conceptLobby = new THREE.MeshStandardMaterial({ color: COLORS.lobby, roughness: 1, metalness: 0 });
+    patchFacade(this.concept, 'glass');
+    patchFacade(this.conceptParking, 'louvre');
+    patchFacade(this.conceptLobby, 'lobby');
     this.parapet = new THREE.MeshStandardMaterial({ color: COLORS.basswood, roughness: 0.9, metalness: 0, side: THREE.DoubleSide });
     this.roofDeck = new THREE.MeshBasicMaterial({ color: COLORS.chalk, side: THREE.DoubleSide });
     this.roadAbut = new THREE.MeshStandardMaterial({ color: COLORS.roadAbut, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });

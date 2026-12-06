@@ -9,7 +9,12 @@ Pick a plot (four presets on real sois, or draw your own on the 2D map) and a
 building type (condo, hotel, office, retail). Sightline shows:
 
 - **What's allowed:** the legal envelope for both regimes (ordinary < 23 m and
-  < 10,000 m², or high-rise), drawn as a sage volume. Each rule that removes
+  < 10,000 m², or high-rise), drawn as a sage volume. A one-sentence takeaway
+  sits under the headline figure (for example "Room for ~26 floors of condos,
+  capped by floor area (FAR 8) and shaped mainly by the 6 m fire clearance and
+  Soi 22's 2:1 sky slope"). The rules that actually cut or cap the building come
+  first, biggest cost first, each with a plain-English line. The passing and
+  not-applicable rules fold into one "N other rules checked" row. Each rule that removes
   space can be cut away in brick hatch with the area it costs (`−X m²`) and its
   Thai clause. Hovering (or keyboard-focusing) a rule row lights that rule up
   in 3D: the 2:1 plane rising from the far ROW line, the setback or 6 m
@@ -54,6 +59,14 @@ building type (condo, hotel, office, retail). Sightline shows:
   gap-fill footprints, plus Day / Dusk lighting. Canals and ponds are drawn in
   slate blue, and the three nearest BTS / MRT stations within 1 km are pinned
   with their straight-line distance and a 500 m ring.
+- **Model craft:** concept towers carry a procedural facade (pale slab bands
+  over warm recessed glazing, slatted parking screens, a darker lobby base) in
+  a few lines of shader with no texture assets. At Dusk the glazed floors
+  glow a soft amber against a cooler sky. The 10 × 10 m roof deck is marked
+  with an inset frame and an H. Faceted sage model trees stand on planted
+  ground, garden courts and podium terraces, never on the fire road or truck
+  pads. Context buildings darken towards their base for contact shadow. Nearby
+  street names are painted on the road surface, with pale kerb lines.
 - **Viewer:** Iso · Street · Top camera presets, live edge lengths while dragging
   a plot corner, filmic lighting with paper-toned distance fog, and callouts
   tied to the massing by hairline leaders.
@@ -164,7 +177,7 @@ a real-device figure.
 
 | Metric | Value |
 |---|---|
-| Main JS bundle | 1,120 kB, **303 kB gzip** |
+| Main JS bundle | 1,142 kB, **310 kB gzip** |
 | Engine worker | 189 kB, 55 kB gzip |
 | 2D map (MapLibre, lazy chunk) | 298 kB gzip, loaded only when opened |
 | Preset fixtures (lazy, first frame) | 10–17 kB gzip each |
@@ -182,12 +195,12 @@ GPU frame rate on real desktop and mobile devices has not been measured.
 
 ## Tests
 
-- **136 tests across 20 files** (Vitest): law numbers, envelope, resolver,
+- **140 tests across 21 files** (Vitest): law numbers, envelope, resolver,
   tiles, road names, formatting, UI registry, sun helpers, an app smoke test, a
   regression test that road tags stay on the right edge when the plot guard
   merges, drops or re-winds vertices, the live tuner (untouched at its own
   parameters, red failing floors past the legal stack, snap to legal) and
-  building picking, footprint cleanup and map search.
+  building picking, footprint cleanup, map search and the takeaway sentence.
 - **Golden checker cases** (D1–D6) with hand-worked expected values.
 - **Fuzz:** 200 random plots (convex, concave, star, sliver, tiny and very large)
   across all four building types gave 480 designs (all seven recipes, including

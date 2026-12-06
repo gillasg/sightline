@@ -14,7 +14,7 @@ import type { TunedView } from './conceptLayer';
 
 export interface Viewport3DProps {
   buildings?: ContextBuilding[];
-  roads?: { centreline: Vec2[]; width: number }[];
+  roads?: { centreline: Vec2[]; width: number; name?: string }[];
   plot: Ring;
   roadEdgeIndices?: number[];
   result: EngineResult | null;
@@ -52,7 +52,7 @@ export interface Viewport3DProps {
 }
 
 const NO_BUILDINGS: ContextBuilding[] = [];
-const NO_ROADS: { centreline: Vec2[]; width: number }[] = [];
+const NO_ROADS: { centreline: Vec2[]; width: number; name?: string }[] = [];
 const NO_CHECKS: CheckResult[] = [];
 const NO_EDGES: number[] = [];
 const NO_WATER: Polygon[] = [];

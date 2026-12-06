@@ -16,6 +16,7 @@ import { sectionPoint } from './section';
 import type { SectionCut3D } from '../view3d/sectionLayer';
 import type { StationPin } from '../view3d/siteExtrasLayer';
 import { lineShort, stationNameEn } from './stationNames';
+import { roadLabel } from '../data/roadNames';
 
 function centroidOf(r: Ring): Vec2 {
   let x = 0;
@@ -166,7 +167,7 @@ export function App() {
 
   const viewRoads = useMemo(() => {
     const near = (r: (typeof roads)[number]) => r.centreline.some((p) => Math.abs(p[0] - tileCentre[0]) < 520 && Math.abs(p[1] - tileCentre[1]) < 520);
-    return roads.filter(near).map((r) => ({ centreline: r.centreline as Vec2[], width: r.rowWidth }));
+    return roads.filter(near).map((r) => ({ centreline: r.centreline as Vec2[], width: r.rowWidth, name: roadLabel(r) }));
   }, [roads, tileCentre]);
   // nearest rail stations within 1 km of the plot centre (BTS/MRT distance tests read off these)
   const cx = Math.round(c0[0]);

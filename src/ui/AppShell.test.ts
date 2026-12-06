@@ -12,7 +12,7 @@ describe('AppShell', () => {
     expect(html).toContain('Sukhumvit Soi 22 car park');
     expect(html).toContain('Rules and sources');
     expect(html).toContain('Legal envelope');
-    expect(html).toContain('Rules shaping this envelope');
+    expect(html).toContain('Rules shaping this building');
     expect(html).toContain('Rule waterfall');
     expect(html).toContain('Section cut');
     expect(html).toContain('15:00');

@@ -34,6 +34,7 @@ import { SectionLayer, type SectionCut3D } from './sectionLayer';
 import { SiteExtrasLayer, type StationPin } from './siteExtrasLayer';
 import { nearestHandle, HANDLE_HIT_RADIUS_PX } from './handles';
 import { SpotlightLayer } from './spotlightLayer';
+import { duskUniform } from './facade';
 import { pickBuilding } from './pick';
 import type { TunedView } from './conceptLayer';
 
@@ -61,7 +62,7 @@ export interface ViewerStats {
 }
 
 export interface Viewer {
-  setContext(buildings: ContextBuilding[], roads: { centreline: Vec2[]; width: number }[]): void;
+  setContext(buildings: ContextBuilding[], roads: { centreline: Vec2[]; width: number; name?: string }[]): void;
   setPlot(ring: Ring, roadEdgeIndices: number[]): void;
   setResult(result: EngineResult | null, checks: CheckResult[]): void;
   setView(v: ViewerView): void;
@@ -120,6 +121,9 @@ const DUSK_LIGHT = {
   belowIntensity: 0.28,
   ground: 0xe6dfd1,
 } as const;
+
+/** Twilight paper: a cool, slightly darker sheet so the warm glazing reads at Dusk. */
+const DUSK_SKY = 0xd9dbe0;
 
 export function createViewer(container: HTMLElement, opts: ViewerOptions): Viewer {
   return new ViewerImpl(container, opts);
@@ -411,10 +415,10 @@ class ViewerImpl implements Viewer {
   // Data setters
   // ---------------------------------------------------------------------
 
-  setContext(buildings: ContextBuilding[], roads: { centreline: Vec2[]; width: number }[]): void {
+  setContext(buildings: ContextBuilding[], roads: { centreline: Vec2[]; width: number; name?: string }[]): void {
     if (this.disposed) return;
     this.buildings = buildings ?? [];
-    this.roads = (roads ?? []).map((r) => ({ centreline: r.centreline, width: r.width }));
+    this.roads = (roads ?? []).map((r) => ({ centreline: r.centreline, width: r.width, name: r.name }));
     this.rebuildContext();
     this.refreshGhosts();
     this.invalidate();
@@ -540,6 +544,11 @@ class ViewerImpl implements Viewer {
    */
   private applyLighting(): void {
     const dusk = this.lighting === 'dusk';
+    // dusk: a cool twilight paper behind the model, and warm light in the glazed bays
+    duskUniform.value = dusk ? 1 : 0;
+    const sky = dusk ? DUSK_SKY : COLORS.paper;
+    if (this.scene.background instanceof THREE.Color) this.scene.background.setHex(sky);
+    (this.scene.fog as THREE.Fog | null)?.color.setHex(sky);
     if (!this.sunAbove) {
       this.sunLight.intensity = 0;
       this.sunLight.castShadow = false;
@@ -665,7 +674,8 @@ class ViewerImpl implements Viewer {
       this.invalidate();
       return;
     }
-    const dir = kind === 'top' ? new THREE.Vector3(0.0, 1, -0.06).normalize() : DEFAULT_DIR.clone();
+    // top: a steep plan-oblique (about 73° down); a near-vertical camera rendered the city blank
+    const dir = kind === 'top' ? new THREE.Vector3(0.0, 1, -0.3).normalize() : DEFAULT_DIR.clone();
     camera.position.copy(this.controls.target).addScaledVector(dir, Math.max(60, camera.position.distanceTo(this.controls.target)));
     this.frame();
   }

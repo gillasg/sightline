@@ -152,6 +152,24 @@ function RegimeCompare() {
   );
 }
 
+/** One plain-English line per rule, for the rules shaping the building (pro detail stays below). */
+const PLAIN_RULE: Partial<Record<RuleId, (road: string | null) => string>> = {
+  'height-plane': (road) => `Slopes 2:1 up from the far side of ${road ?? 'the road'}, so the street keeps its sky`,
+  'road-setback': () => 'Keeps the building back from the road line',
+  'side-rear': () => 'Walls with windows stay 2–3 m from the neighbours',
+  'rear-walkway': () => 'A 2 m walkway stays open along the rear',
+  'highrise-clearance': () => 'A high-rise stays 6 m clear of every boundary for fire access',
+  'fire-road': () => 'A 6 m fire road must run around a high-rise',
+  far: () => 'Total floor area is capped at 8 × the plot area',
+  'far-bonus-rain': () => 'Extra floor area for storing rainwater on site',
+  osr: () => 'Open ground of at least 4% of the total floor area',
+  'open-space-bc': () => 'Part of the plot stays unbuilt (30% for housing, 10% otherwise)',
+  permeable: () => 'Half the open space must let rain soak into the ground',
+  regime: () => 'Above 23 m or 10,000 m² the stricter high-rise code applies',
+  'highrise-access': () => 'A high-rise needs 12 m of frontage on a road at least 10 m wide',
+  'planned-road': () => 'A planned widening moves the road line into the plot',
+};
+
 function RuleList() {
   const result = useApp((s) => s.result)!;
   const focusRule = useApp((s) => s.focusRule);
@@ -167,10 +185,106 @@ function RuleList() {
   const costOf = (id: string) => result.cutaways.find((c) => c.ruleId === id)?.costM2 ?? null;
 
   const offCount = rulesOff.length;
+  const regimeView = useApp((s) => s.regimeView);
 
+  // active rules first: what actually cuts or caps the building, biggest cost first
+  const shownEnv = result.envelopes[shownRegime({ regimeView, result })];
+  const farCaps = shownEnv.maxGfaLegal >= result.farCap.total - 1;
+  const isActive = (r: (typeof rows)[number]) =>
+    r.app.status !== 'na' && (r.app.status === 'binding' || (r.def.id === 'far' && farCaps) || (costOf(r.def.id) ?? 0) >= 0.5 || rulesOff.includes(r.def.id) || r.app.status === 'off' || focusRule === r.def.id);
+  const ranked = rows
+    .filter(isActive)
+    .sort((a, b) => (costOf(b.def.id) ?? (b.app.status === 'binding' || b.def.id === 'far' ? 0.1 : 0)) - (costOf(a.def.id) ?? (a.app.status === 'binding' || a.def.id === 'far' ? 0.1 : 0)));
+  const pinned = ranked.filter((r) => rulesOff.includes(r.def.id) || r.app.status === 'off' || focusRule === r.def.id);
+  const top = [...ranked.filter((r) => !pinned.includes(r)).slice(0, Math.max(3, 5 - pinned.length)), ...pinned];
+  const rest = rows.filter((r) => !top.includes(r));
+  const roadName = result.roadEdges[0] ? shortRoad(roadLabel(result.roadEdges[0].road)) : null;
+
+  const renderRow = ({ app, def }: (typeof rows)[number], explain = false) => {
+      const isFocus = focusRule === def.id;
+      const isOff = app.status === 'off' || rulesOff.includes(def.id);
+      const binding = app.status === 'binding';
+      const cost = costOf(def.id);
+      return (
+        <div
+          key={def.id}
+          data-rule={def.id}
+          onMouseEnter={lit(def.id)}
+          onMouseLeave={unlit}
+          className={cn(
+            'rounded-[2px] border border-l-2 transition-colors',
+            isFocus ? 'border-fail/60 border-l-fail bg-fail-tint/25' : 'border-hairline border-l-transparent hover:bg-card/30',
+            isOff && 'border-fail/40 border-l-fail bg-fail/5',
+          )}
+        >
+          <div className="flex items-start gap-1">
+            <button
+              type="button"
+              aria-pressed={isFocus}
+              onClick={() => setFocusRule(isFocus ? null : def.id)}
+              onFocus={lit(def.id)}
+              onBlur={unlit}
+              className="sl-focus min-w-0 flex-1 px-2 py-1.5 text-left"
+            >
+              <div className="flex items-center gap-1.5">
+                <span className={cn('truncate text-[11px] font-medium leading-snug', isOff && 'text-fail line-through decoration-fail/50')}>{def.title}</span>
+                {binding && !isOff ? <span className="smallcaps shrink-0 rounded-[2px] bg-ink px-1 text-[8px] leading-[13px] text-panel">binding</span> : null}
+                {app.status === 'na' && !isOff ? <span className="shrink-0 text-[9px] text-ink-2/70">n/a</span> : null}
+                {!def.isLaw ? <Chip tone="flag">not law</Chip> : null}
+                {cost !== null && cost >= 0.5 ? (
+                  <span className="num ml-auto shrink-0 text-[10px] text-fail" title="Floor area this rule carves out of the envelope">
+                    −{formatArea(cost, unit)}
+                  </span>
+                ) : null}
+              </div>
+              <div className="mt-0.5 flex items-baseline gap-1.5 text-[10px] leading-snug text-ink-2">
+                <span className="num min-w-0 truncate">{plain(app.value)}</span>
+                <span className="ml-auto shrink-0 text-[9px] text-ink-2/80" title={def.clauses.map((c) => c.full).join(' · ')}>
+                  {def.clauses.map((c) => c.short).join(' · ')}
+                </span>
+              </div>
+              {explain && PLAIN_RULE[def.id] ? (
+                <div className="mt-0.5 text-[10px] leading-snug text-ink">{PLAIN_RULE[def.id]!(roadName)}</div>
+              ) : null}
+              {app.reading && (!explain || isFocus) ? <div className="mt-1"><Chip tone="flag">reading: {app.reading}</Chip></div> : null}
+              {isFocus && cost !== null ? (
+                <div className="mt-1 flex items-start gap-1.5">
+                  <span aria-hidden="true" className="hatch-fail mt-0.5 h-3 w-3 shrink-0 border border-fail/60" />
+                  <span className="text-[10px] leading-snug text-fail">Carved out in 3D: −{formatArea(cost, unit)} of floor area.</span>
+                </div>
+              ) : null}
+              {isFocus
+                ? def.clauses.map((c) => (
+                    <p key={c.short} className="mt-1 border-l border-hairline pl-1.5 text-[10px] leading-snug text-ink-2">
+                      <span className="text-ink">{c.short}</span> · {plain(c.full)}
+                    </p>
+                  ))
+                : null}
+            </button>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={!isOff}
+              aria-label={`${def.title}: ${isOff ? 'ignored (what-if)' : 'applied'}`}
+              title={isOff ? 'Apply this rule again' : 'Ignore this rule to see what it costs (what-if, not legal)'}
+              onClick={() => toggleRuleOff(def.id)}
+              className="sl-focus flex min-h-[44px] shrink-0 items-center gap-1.5 px-2 text-[9px] lg:min-h-[30px]"
+            >
+              <span className={isOff ? 'font-medium text-fail' : 'text-ink-2'}>{isOff ? 'Ignored' : 'Applied'}</span>
+              <span
+                aria-hidden="true"
+                className={cn('relative inline-block h-[14px] w-[26px] rounded-full border transition-colors', isOff ? 'border-fail bg-fail/10' : 'border-ink bg-ink')}
+              >
+                <span className={cn('absolute top-[1px] h-[10px] w-[10px] rounded-full transition-all', isOff ? 'left-[1px] bg-fail' : 'left-[13px] bg-panel')} />
+              </span>
+            </button>
+          </div>
+        </div>
+      );
+  };
   return (
     <section>
-      <SectionTitle hint="switch off = what-if">Rules shaping this envelope</SectionTitle>
+      <SectionTitle hint="switch off = what-if">Rules shaping this building</SectionTitle>
       {offCount ? (
         <div className="relative mb-2 flex items-center gap-2 overflow-hidden rounded-[2px] border border-fail/50 bg-fail/5 py-1.5 pl-3 pr-1.5">
           <span aria-hidden="true" className="hatch-fail absolute inset-y-0 left-0 w-1.5 opacity-80" />
@@ -187,86 +301,19 @@ function RuleList() {
         </div>
       ) : null}
       <div className="space-y-1">
-        {rows.map(({ app, def }) => {
-          const isFocus = focusRule === def.id;
-          const isOff = app.status === 'off' || rulesOff.includes(def.id);
-          const binding = app.status === 'binding';
-          const cost = costOf(def.id);
-          return (
-            <div
-              key={def.id}
-              data-rule={def.id}
-              onMouseEnter={lit(def.id)}
-              onMouseLeave={unlit}
-              className={cn(
-                'rounded-[2px] border border-l-2 transition-colors',
-                isFocus ? 'border-fail/60 border-l-fail bg-fail-tint/25' : 'border-hairline border-l-transparent hover:bg-card/30',
-                isOff && 'border-fail/40 border-l-fail bg-fail/5',
-              )}
-            >
-              <div className="flex items-start gap-1">
-                <button
-                  type="button"
-                  aria-pressed={isFocus}
-                  onClick={() => setFocusRule(isFocus ? null : def.id)}
-                  onFocus={lit(def.id)}
-                  onBlur={unlit}
-                  className="sl-focus min-w-0 flex-1 px-2 py-1.5 text-left"
-                >
-                  <div className="flex items-center gap-1.5">
-                    <span className={cn('truncate text-[11px] font-medium leading-snug', isOff && 'text-fail line-through decoration-fail/50')}>{def.title}</span>
-                    {binding && !isOff ? <span className="smallcaps shrink-0 rounded-[2px] bg-ink px-1 text-[8px] leading-[13px] text-panel">binding</span> : null}
-                    {app.status === 'na' && !isOff ? <span className="shrink-0 text-[9px] text-ink-2/70">n/a</span> : null}
-                    {!def.isLaw ? <Chip tone="flag">not law</Chip> : null}
-                    {cost !== null && cost >= 0.5 ? (
-                      <span className="num ml-auto shrink-0 text-[10px] text-fail" title="Floor area this rule carves out of the envelope">
-                        −{formatArea(cost, unit)}
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="mt-0.5 flex items-baseline gap-1.5 text-[10px] leading-snug text-ink-2">
-                    <span className="num min-w-0 truncate">{plain(app.value)}</span>
-                    <span className="ml-auto shrink-0 text-[9px] text-ink-2/80" title={def.clauses.map((c) => c.full).join(' · ')}>
-                      {def.clauses.map((c) => c.short).join(' · ')}
-                    </span>
-                  </div>
-                  {app.reading ? <div className="mt-1"><Chip tone="flag">reading: {app.reading}</Chip></div> : null}
-                  {isFocus && cost !== null ? (
-                    <div className="mt-1 flex items-start gap-1.5">
-                      <span aria-hidden="true" className="hatch-fail mt-0.5 h-3 w-3 shrink-0 border border-fail/60" />
-                      <span className="text-[10px] leading-snug text-fail">Carved out in 3D: −{formatArea(cost, unit)} of floor area.</span>
-                    </div>
-                  ) : null}
-                  {isFocus
-                    ? def.clauses.map((c) => (
-                        <p key={c.short} className="mt-1 border-l border-hairline pl-1.5 text-[10px] leading-snug text-ink-2">
-                          <span className="text-ink">{c.short}</span> · {plain(c.full)}
-                        </p>
-                      ))
-                    : null}
-                </button>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={!isOff}
-                  aria-label={`${def.title}: ${isOff ? 'ignored (what-if)' : 'applied'}`}
-                  title={isOff ? 'Apply this rule again' : 'Ignore this rule to see what it costs (what-if, not legal)'}
-                  onClick={() => toggleRuleOff(def.id)}
-                  className="sl-focus flex min-h-[44px] shrink-0 items-center gap-1.5 px-2 text-[9px] lg:min-h-[30px]"
-                >
-                  <span className={isOff ? 'font-medium text-fail' : 'text-ink-2'}>{isOff ? 'Ignored' : 'Applied'}</span>
-                  <span
-                    aria-hidden="true"
-                    className={cn('relative inline-block h-[14px] w-[26px] rounded-full border transition-colors', isOff ? 'border-fail bg-fail/10' : 'border-ink bg-ink')}
-                  >
-                    <span className={cn('absolute top-[1px] h-[10px] w-[10px] rounded-full transition-all', isOff ? 'left-[1px] bg-fail' : 'left-[13px] bg-panel')} />
-                  </span>
-                </button>
-              </div>
-            </div>
-          );
-        })}
+        {top.map((r) => renderRow(r, true))}
       </div>
+      {rest.length ? (
+        <details className="group mt-1.5" data-testid="other-rules">
+          <summary className="sl-focus flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 text-[10px] text-ink-2 hover:text-ink lg:min-h-[26px] [&::-webkit-details-marker]:hidden">
+            <span aria-hidden="true" className="inline-block w-2 text-[9px] transition-transform group-open:rotate-90">›</span>
+            <span className="underline decoration-hairline underline-offset-2">
+              {rest.length} other {rest.length === 1 ? 'rule' : 'rules'} checked (passing / n/a)
+            </span>
+          </summary>
+          <div className="mt-1.5 space-y-1">{rest.map((r) => renderRow(r))}</div>
+        </details>
+      ) : null}
     </section>
   );
 }
@@ -442,6 +489,48 @@ function DesignAssumptions() {
 }
 
 /** Sage header: the one big number the law allows, the regime that wins, a fold to compare. */
+const TYPE_NOUN: Record<string, string> = { condo: 'condos', hotel: 'hotel rooms', office: 'offices', retail: 'shops' };
+const SHAPER: Partial<Record<RuleId, (road: string | null) => string>> = {
+  'height-plane': (road) => (road ? `${road}'s 2:1 sky slope` : 'the 2:1 sky slope from the road'),
+  'road-setback': () => 'the road setback',
+  'side-rear': () => 'the side and rear distances',
+  'highrise-clearance': () => 'the 6 m fire clearance',
+  'rear-walkway': () => 'the rear walkway',
+  'planned-road': () => 'the planned road widening',
+};
+
+/** The rules carving the most floor area: the biggest, plus a runner-up worth naming. */
+function mainShapers(cutaways: { ruleId: RuleId; costM2: number }[]): RuleId[] {
+  const sorted = cutaways.filter((c) => SHAPER[c.ruleId] && c.costM2 >= 1).sort((a, b) => b.costM2 - a.costM2);
+  if (!sorted.length) return [];
+  const out = [sorted[0].ruleId];
+  if (sorted[1] && sorted[1].costM2 >= sorted[0].costM2 * 0.25) out.push(sorted[1].ruleId);
+  return out;
+}
+
+/** The one plain-English sentence under the hero figure. */
+export function envelopeTakeaway(o: {
+  floors: number;
+  allowed: boolean;
+  regime: 'ordinary' | 'highrise';
+  buildingType: string;
+  farBound: boolean;
+  far: number;
+  shapers: RuleId[];
+  road: string | null;
+}): string {
+  if (!o.allowed || o.floors < 1) return 'Nothing can be built here under these rules.';
+  const noun = TYPE_NOUN[o.buildingType] ?? 'floor space';
+  const named = o.shapers.filter((id) => SHAPER[id]).map((id) => SHAPER[id]!(o.road));
+  const shape = named.length ? named.join(' and ') : null;
+  const head = `Room for ~${o.floors} ${o.floors === 1 ? 'floor' : 'floors'} of ${noun}`;
+  const cap = o.regime === 'ordinary' ? 'held under 23 m' : o.farBound ? `capped by floor area (FAR ${Math.round(o.far * 10) / 10})` : null;
+  if (cap && shape) return `${head}, ${cap} and shaped mainly by ${shape}.`;
+  if (cap) return `${head}, ${cap}.`;
+  if (shape) return `${head}, shaped mainly by ${shape}.`;
+  return `${head}.`;
+}
+
 function EnvelopeHeader() {
   const result = useApp((s) => s.result)!;
   const regimeView = useApp((s) => s.regimeView);
@@ -449,6 +538,7 @@ function EnvelopeHeader() {
   const site = useApp((s) => s.site);
   const unit = useApp((s) => s.settings.areaUnit);
   const [compare, setCompare] = useState(false);
+  const buildingType = useApp((s) => s.buildingType);
   const shown = shownRegime({ regimeView, result });
   const env = result.envelopes[shown];
   const other = result.envelopes[shown === 'highrise' ? 'ordinary' : 'highrise'];
@@ -485,6 +575,18 @@ function EnvelopeHeader() {
           <> · {hasCap ? `${capText} height cap` : 'no height cap'}</>
         )}
       </div>
+      <p data-testid="takeaway" className="mt-1.5 text-[12px] leading-snug text-ink">
+        {envelopeTakeaway({
+          floors: env.floors,
+          allowed: env.allowed && env.maxGfaPractical > 0,
+          regime: shown,
+          buildingType,
+          farBound,
+          far: result.farCap.total / Math.max(result.plotAreaM2, 1),
+          shapers: mainShapers(result.cutaways),
+          road: road ? shortRoad(roadLabel(road.road)) : null,
+        })}
+      </p>
       {farBound && hasCap ? (
         <div className="mt-0.5 text-[10px] leading-snug text-ink-2">
           Floor area runs out before the height cap: a slimmer plan can rise to {capText}.
