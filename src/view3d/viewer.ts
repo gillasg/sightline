@@ -175,6 +175,10 @@ class ViewerImpl implements Viewer {
   private height = 1;
   private small: boolean;
   private dirty = true;
+  /** Shadow map is world-fixed: redraw it only when the scene or sun changes, never for camera-only frames. */
+  private shadowDirty = true;
+  /** View-projection of the last drawn frame: camera creep below a fraction of a pixel is not redrawn. */
+  private lastVP: THREE.Matrix4 | null = null;
   private raf = 0;
   private disposed = false;
   private resizeObserver: ResizeObserver | null = null;
@@ -192,7 +196,10 @@ class ViewerImpl implements Viewer {
   private pointerDown: { id: number; x: number; y: number; time: number } | null = null;
   private flashTimer: number | null = null;
 
-  private onControlsChange = (): void => this.invalidate();
+  // camera-only: redraw the frame, keep the shadow map
+  private onControlsChange = (): void => {
+    this.dirty = true;
+  };
   private onPointerDown = (e: PointerEvent): void => this.handlePointerDown(e);
   private onPointerMove = (e: PointerEvent): void => this.handlePointerMove(e);
   private onPointerUp = (e: PointerEvent): void => this.handlePointerUp(e);
@@ -222,6 +229,8 @@ class ViewerImpl implements Viewer {
     this.renderer.setClearColor(new THREE.Color(COLORS.paper), 1);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    // the sun and the city do not move with the camera: the shadow map is redrawn on demand only
+    this.renderer.shadowMap.autoUpdate = false;
     // filmic tone mapping (zero-cost, no post-processing passes)
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -349,6 +358,41 @@ class ViewerImpl implements Viewer {
 
   private invalidate(): void {
     this.dirty = true;
+    this.shadowDirty = true;
+  }
+
+  /**
+   * Keep the depth range tight around what is visible. A fixed 0.5–9000 m range leaves ~1 cm depth steps
+   * at 300 m, so road ribbons 2 cm above the ground z-fight (and their shadows flicker) as the camera moves.
+   * Beyond focus + 720 m everything is already fogged into the paper, so nothing visible is clipped.
+   */
+  private fitDepthRange(): void {
+    const cam = this.perspective;
+    if (this.cameraKind !== 'perspective') return;
+    const d = cam.position.distanceTo(this.controls.target);
+    const near = Math.min(10, Math.max(0.5, Math.min(d * 0.02, cam.position.y * 0.8)));
+    const far = d + 900;
+    if (Math.abs(cam.near - near) > near * 0.02 || Math.abs(cam.far - far) > far * 0.02) {
+      cam.near = near;
+      cam.far = far;
+      cam.updateProjectionMatrix();
+    }
+  }
+
+  /** Largest on-screen shift (px) of a few points around the focus since the last drawn frame. */
+  private screenShiftPx(vp: THREE.Matrix4): number {
+    if (!this.lastVP) return Infinity;
+    const r = this.fit().radius;
+    const t = this.controls.target;
+    let worst = 0;
+    const a = new THREE.Vector3();
+    const b = new THREE.Vector3();
+    for (const [x, y, z] of [[0, 0, 0], [r, 0, 0], [-r, 0, 0], [0, r, 0], [0, 0, r], [0, 0, -r]] as const) {
+      a.set(t.x + x, t.y + y, t.z + z).applyMatrix4(this.lastVP);
+      b.set(t.x + x, t.y + y, t.z + z).applyMatrix4(vp);
+      worst = Math.max(worst, Math.abs(a.x - b.x) * this.width * 0.5, Math.abs(a.y - b.y) * this.height * 0.5);
+    }
+    return worst;
   }
 
   // ---------------------------------------------------------------------
@@ -825,10 +869,20 @@ class ViewerImpl implements Viewer {
 
     const moved = this.controls.update();
     if (!this.dirty && !moved) return;
-    this.dirty = false;
 
     const camera = this.activeCamera();
     camera.updateMatrixWorld();
+    this.fitDepthRange();
+    const vp = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    // OrbitControls damping creeps for ~2 s after release; frames that move less than a third of a
+    // pixel are invisible but re-sample every shadow edge (visible shimmer), so they are skipped.
+    if (!this.dirty && this.screenShiftPx(vp) < 0.33) return;
+    this.dirty = false;
+    this.lastVP = vp;
+    if (this.shadowDirty) {
+      this.renderer.shadowMap.needsUpdate = true;
+      this.shadowDirty = false;
+    }
     // fog is measured from the camera: keep it ~380–720 m beyond the focus at any zoom or projection
     const fog = this.scene.fog as THREE.Fog | null;
     if (fog) {

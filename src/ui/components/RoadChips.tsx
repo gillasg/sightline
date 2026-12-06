@@ -41,11 +41,13 @@ export function RoadChips() {
 
   const groups = new Map<string, RoadGroup>();
   for (const edge of roadEdges) {
-    const overridden = overrides.some((o) => o.edgeIndex === edge.edgeIndex && o.rowWidth != null);
+    // overrides are keyed on the submitted plot's edges, not the guarded ring's
+    const ix = edge.inputEdgeIndex ?? edge.edgeIndex;
+    const overridden = overrides.some((o) => o.edgeIndex === ix && o.rowWidth != null);
     const key = `${edge.road.id}|${edge.widthUsed}|${overridden ? 'override' : edge.road.rowSource}`;
     const existing = groups.get(key);
-    if (existing) existing.edges.push(edge.edgeIndex);
-    else groups.set(key, { key, edge, edges: [edge.edgeIndex], overridden });
+    if (existing) existing.edges.push(ix);
+    else groups.set(key, { key, edge, edges: [ix], overridden });
   }
 
   const apply = (group: RoadGroup) => {

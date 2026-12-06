@@ -242,7 +242,7 @@ export const RULES: RuleDef[] = [
   },
   {
     id: 'special-area', title: 'Special-area ordinances', category: 'site', isLaw: true, shapesEnvelope: true,
-    summary: 'Official CPUD special-area polygons: height caps, roadside strips, use bans.',
+    summary: 'Official CPUD special-area polygons: height caps, roadside strips, use restrictions.',
     detail: 'All 147 areas checked against the plot. Sukhumvit sub-zones only get the retail (7.1) and signage (7.2) ordinances.',
     clauses: [{ short: 'BMA special areas', full: 'BMA special-area building ordinances (CPUD layer)', th: 'ข้อบัญญัติ กทม. บริเวณห้ามก่อสร้าง' }],
     questions: [10, 12, 30, 33],

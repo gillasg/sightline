@@ -176,7 +176,8 @@ export class ViewMaterials {
       depthWrite: false,
     });
     this.ground = new THREE.MeshStandardMaterial({ color: COLORS.ground, roughness: 1, metalness: 0 });
-    this.road = new THREE.MeshStandardMaterial({ color: COLORS.road, roughness: 1, metalness: 0 });
+    // pulled towards the camera so the ROW strip never z-fights the ground plane it lies on
+    this.road = new THREE.MeshStandardMaterial({ color: COLORS.road, roughness: 1, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     this.plotInk = new THREE.MeshBasicMaterial({ color: COLORS.ink });
     this.plotHairline = new THREE.MeshBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.55 });
     // handles are ground objects: opaque and depth-tested, so the translucent envelope and

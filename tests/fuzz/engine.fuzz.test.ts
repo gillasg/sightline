@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import { caseFor } from './cases';
-import { solveEnvelope, solveConcepts } from '../../src/engine/solve';
+import { solveEnvelope, solveConcepts, guardedSite } from '../../src/engine/solve';
 import { checkConcept } from '../../src/checker';
 import type { Ring, Vec2 } from '../../src/contracts/geometry';
 
@@ -70,7 +70,7 @@ describe('engine fuzz', () => {
           if (c.status !== 'ok') continue;
           designs++;
           if (c.schedule!.gfaTotal > res.farCap.total + 1) problems.push(`#${seed} ${c.id} over FAR`);
-          const chk = checkConcept({ plot: res.plot, plotAreaM2: res.plotAreaM2, buildingType: input.buildingType, settings: input.settings, roadEdges: res.roadEdges, site: input.site, farCapM2: res.farCap.total, concept: c });
+          const chk = checkConcept({ plot: res.plot, plotAreaM2: res.plotAreaM2, buildingType: input.buildingType, settings: input.settings, roadEdges: res.roadEdges, site: guardedSite(input, res), farCapM2: res.farCap.total, concept: c });
           if (finiteDeep(chk)) problems.push(`#${seed} check non-finite`);
           if (chk.mismatches.length) problems.push(`#${seed} ${c.id} mismatch ${chk.mismatches.map((m) => `${m.field} ${m.recipe.toFixed(1)}≠${m.checker.toFixed(1)}`).join(',')}`);
           const fails = chk.rows.filter((r) => r.status === 'fail').map((r) => r.ruleId);

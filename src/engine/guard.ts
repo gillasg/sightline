@@ -53,6 +53,51 @@ export interface GuardResult {
   notices: Notice[];
 }
 
+/**
+ * For each edge of the cleaned ring, the index of the submitted-ring edge it came from.
+ * guardPlot may merge close vertices, drop collinear ones (a midpoint-handle insert) or reverse
+ * the winding, so site tags and overrides (indexed on the submitted ring) are matched by geometry:
+ * the submitted edge lying along the cleaned edge with the longest overlap wins.
+ */
+export function mapEdgesToInput(input: Ring, clean: Ring): number[] {
+  const n = input.length;
+  const same = n === clean.length && input.every((p, i) => p[0] === clean[i][0] && p[1] === clean[i][1]);
+  if (same) return clean.map((_, i) => i);
+  const TOL = 0.75; // > the 0.5 m merge distance
+  return clean.map((A, j) => {
+    const B = clean[(j + 1) % clean.length];
+    const L = Math.hypot(B[0] - A[0], B[1] - A[1]) || 1;
+    const ux = (B[0] - A[0]) / L;
+    const uy = (B[1] - A[1]) / L;
+    const mid: Vec2 = [(A[0] + B[0]) / 2, (A[1] + B[1]) / 2];
+    let best = -1;
+    let bestOverlap = 0;
+    let nearest = 0;
+    let nearestD = Infinity;
+    for (let i = 0; i < n; i++) {
+      const P = input[i];
+      const Q = input[(i + 1) % n];
+      if (!P || !Q || !Number.isFinite(P[0] + P[1] + Q[0] + Q[1])) continue;
+      const off = (X: Vec2) => Math.abs((X[0] - A[0]) * uy - (X[1] - A[1]) * ux);
+      const along = (X: Vec2) => (X[0] - A[0]) * ux + (X[1] - A[1]) * uy;
+      const md = Math.hypot((P[0] + Q[0]) / 2 - mid[0], (P[1] + Q[1]) / 2 - mid[1]);
+      if (md < nearestD) {
+        nearestD = md;
+        nearest = i;
+      }
+      if (off(P) > TOL || off(Q) > TOL) continue;
+      const t0 = Math.min(along(P), along(Q));
+      const t1 = Math.max(along(P), along(Q));
+      const overlap = Math.min(L, t1) - Math.max(0, t0);
+      if (overlap > bestOverlap) {
+        bestOverlap = overlap;
+        best = i;
+      }
+    }
+    return best >= 0 ? best : nearest;
+  });
+}
+
 export function guardPlot(input: Ring): GuardResult {
   const notices: Notice[] = [];
   let r: Ring = (input ?? []).filter((p) => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1])).map((p) => [p[0], p[1]] as Vec2);

@@ -24,6 +24,8 @@ import {
 
 export interface RoadEdgeIn {
   edgeIndex: number;
+  /** Same edge's index in the submitted (unguarded) plot. */
+  inputEdgeIndex?: number;
   road: Road;
 }
 
@@ -145,7 +147,7 @@ export function buildContext(plotRing: Ring, roadsIn: RoadEdgeIn[]): EnvelopeCon
   const ys = plotRing.map((p) => p[1]);
   const R = 250;
   const box = [Math.min(...xs) - R, Math.min(...ys) - R, Math.max(...xs) + R, Math.max(...ys) + R] as const;
-  const roads: RoadEdgeIn[] = roadsIn.map((e) => ({ edgeIndex: e.edgeIndex, road: { ...e.road, centreline: clipLine(e.road.centreline, ...box) } }));
+  const roads: RoadEdgeIn[] = roadsIn.map((e) => ({ edgeIndex: e.edgeIndex, inputEdgeIndex: e.inputEdgeIndex, road: { ...e.road, centreline: clipLine(e.road.centreline, ...box) } }));
   let plot = frame.ringPaths(plotRing);
   const c = ringCentroid(plotRing);
   // Clip back to the current ROW line (never to narrower surface polygons).
@@ -162,7 +164,7 @@ export function buildContext(plotRing: Ring, roadsIn: RoadEdgeIn[]): EnvelopeCon
   let clearanceCut = newPaths();
   const farLines: Polyline[] = [];
   const done = new Set<string>();
-  for (const { edgeIndex, road } of roads) {
+  for (const { edgeIndex, inputEdgeIndex, road } of roads) {
     const widthUsed = road.planned ? Math.max(road.planned.width, road.rowWidth) : road.rowWidth;
     const s = sideOf(c, road.centreline); // plot side
     const nearRow = offsetPolyline(road.centreline, (s * widthUsed) / 2);
@@ -171,7 +173,7 @@ export function buildContext(plotRing: Ring, roadsIn: RoadEdgeIn[]): EnvelopeCon
     const datum = sb.datum === 'centreline' ? road.centreline : nearRow;
     const radius = (sb.datum === 'centreline' ? sb.distanceM : widthUsed / 2 + sb.distanceM) + SAFETY_M;
     const clipped = road.planned ? areaM2(intersect(plot, bufferLines([frame.line(road.centreline)], widthUsed / 2))) : 0;
-    roadEdges.push({ edgeIndex, road, widthUsed, nearRow, farRow, setbackDatum: datum, setbackM: sb.distanceM, clippedM2: clipped });
+    roadEdges.push({ edgeIndex, inputEdgeIndex: inputEdgeIndex ?? edgeIndex, road, widthUsed, nearRow, farRow, setbackDatum: datum, setbackM: sb.distanceM, clippedM2: clipped });
     if (done.has(road.id)) continue;
     done.add(road.id);
     farLines.push(farRow);
@@ -295,7 +297,10 @@ export function solveRegime(
   farTotal: number,
   access: { allowed: boolean; reason?: string },
   off: Set<string>,
+  /** Extra regime GFA ceiling (high-rise on a 10–18 m road: 30,000 m², MR 33 §2). */
+  gfaCap = Infinity,
 ): EnvelopeOut {
+  const limit = Math.min(farTotal, gfaCap);
   const f = ctx.frame;
   const hp = !off.has('height-plane');
   const sb = !(off.has('road-setback') && off.has('side-rear'));
@@ -323,18 +328,18 @@ export function solveRegime(
   let gfa = 0;
   const largest = raw.length ? areaM2(raw[0]) : 0;
   for (let it = 0; it < 6; it++) {
-    cap = off.has('osr') && off.has('open-space-bc') ? ctx.plotAreaM2 : footprintCap(t, ctx.plotAreaM2, Math.min(farTotal, gfa || farTotal), Math.min(largest, cap));
+    cap = off.has('osr') && off.has('open-space-bc') ? ctx.plotAreaM2 : footprintCap(t, ctx.plotAreaM2, Math.min(limit, gfa || limit), Math.min(largest, cap));
     gfa = 0;
     for (let i = 0; i < raw.length; i++) {
       const a = i === 0 || regime === 'highrise' ? areaM2(intersect(raw[i], groundFp)) : areaM2(raw[i]);
       gfa += Math.min(a, cap);
     }
-    gfa = Math.min(gfa, farTotal);
+    gfa = Math.min(gfa, limit);
   }
   const slices: EnvelopeSlice[] = [];
   let legal = 0;
   let practical = 0;
-  const maxGfa = regime === 'ordinary' ? Math.min(farTotal, ORDINARY_MAX_GFA) : farTotal;
+  const maxGfa = regime === 'ordinary' ? Math.min(limit, ORDINARY_MAX_GFA) : limit;
   for (let i = 0; i < raw.length; i++) {
     const area = regime === 'highrise' ? clean(intersect(raw[i], groundFp)) : raw[i];
     const aM = areaM2(area);

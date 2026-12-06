@@ -30,6 +30,8 @@ export interface RecipeEnv {
   type: BuildingType;
   s: Settings;
   farTotal: number;
+  /** High-rise building GFA ceiling from road width (30,000 m² on a 10–18 m road), else Infinity. */
+  hrGfaCap: number;
   ord: EnvelopeOut;
   hr: EnvelopeOut;
   access: { allowed: boolean; reason?: string };
@@ -167,6 +169,30 @@ function rearBand(env: RecipeEnv, p: P64, ax: Axis, target: number): P64 {
     } else a = d;
   }
   return best;
+}
+
+/**
+ * A compact point-tower shaft of ~`target` m² (1.2 : 1 along the frontage), pushed as far from the road
+ * as the practical podium allows: the 2:1 plane rises with distance, so the shaft climbs higher than a
+ * centred inset, and on a wide podium it stays a point tower instead of a uniform-inset slab.
+ */
+function rearShaft(env: RecipeEnv, prac: P64, ax: Axis, target: number): P64 | null {
+  const su = Math.sqrt(target * 1.2);
+  const sv = target / su;
+  const [lo, hi] = extent(env, prac, ax.v);
+  const [ulo, uhi] = extent(env, prac, ax.u);
+  if (hi - lo < sv || uhi - ulo < su) return null;
+  const um = (ulo + uhi) / 2;
+  const o: Vec2 = [0, 0];
+  for (let top = hi; top - sv >= lo - 1e-6; top -= 0.5) {
+    for (const du of [0, -0.25, 0.25, -0.5, 0.5]) {
+      const uc = um + du * (uhi - ulo - su);
+      const box = env.ctx.frame.ringPaths(orect(o, ax, uc - su / 2, uc + su / 2, top - sv, top));
+      const cut = clean(intersect(prac, box));
+      if (areaM2(cut) >= target * 0.97) return cut;
+    }
+  }
+  return null;
 }
 
 /** Largest z such that fp ⊆ allowed(z) for a regime (bisection, 5 cm). */
@@ -433,10 +459,12 @@ export function towerRecipe(env: RecipeEnv, slim = false): Concept {
   if (areaM2(podium) < areaM2(groundCapped)) podium = groundCapped;
   if (areaM2(podium) > env.hr.footprintCapM2) podium = shrinkTo(podium, env.hr.footprintCapM2 - 1, s.minPlateWidthM);
   podium = fireRoadSafeFootprint(ctx.frame, podium);
+  // one connected podium: stray pieces on lobed plots are separate buildings < 6 m apart (MR 55 §48)
+  podium = largestPiece(ctx.frame, podium);
   if (areaM2(podium) < 150) return concept(env, id, name, null, tooSmall);
   const cap = useCap(env);
   const use = useOf(env.type);
-  let best: { d: Design; gfa: number } | null = null;
+  let best: { d: Design; gfa: number; z: number } | null = null;
   let lastRingCut = false;
   const H = 300;
   for (const ax of slim ? axes(ctx).slice(0, 1) : axes(ctx)) {
@@ -448,8 +476,12 @@ export function towerRecipe(env: RecipeEnv, slim = false): Concept {
     const targets = slim
       ? [Math.min(pracA * 0.62, MAX_PLATE[env.type] * 0.72), Math.min(pracA * 0.55, MAX_PLATE[env.type] * 0.6)]
       : [MAX_PLATE[env.type], MAX_PLATE[env.type] * 0.7];
-    for (const plateTarget of targets) {
-      let plate = slim ? shrinkTo(prac, plateTarget, s.minPlateWidthM) : rearBand(env, prac, ax, plateTarget);
+    // slim: try the rear compact shaft and the centred inset, keep whichever climbs higher
+    const trials = targets.flatMap((t) => (slim ? [{ t, rear: true }, { t, rear: false }] : [{ t, rear: false }]));
+    for (const { t: plateTarget, rear } of trials) {
+      const rs = rear ? rearShaft(env, prac, ax, plateTarget) : null;
+      if (rear && !rs) continue;
+      let plate = rs ?? (slim ? shrinkTo(prac, plateTarget, s.minPlateWidthM) : rearBand(env, prac, ax, plateTarget));
       plate = clean(opening(plate, s.minPlateWidthM));
       // a point tower is one shaft: inset on a concave podium can split it, keep the largest piece
       if (slim) plate = largestPiece(ctx.frame, plate);
@@ -494,6 +526,9 @@ export function towerRecipe(env: RecipeEnv, slim = false): Concept {
       let chosen: { n: number; k: number; U: number; plates: P64[] } | null = null;
       for (let k = 1; k <= 10; k++) {
         const podH = s.groundFloorM + k * s.parkingFloorM;
+        // the whole podium, up to its roof, must stay under the 2:1 plane (deeper podiums only get worse)
+        const atTop = sliceAt(ctx, podH, { regime: 'highrise', buildingHeightM: H, heightPlane: true, setbacks: true });
+        if (areaM2(difference(podium, atTop)) > 0.05) break;
         const plates = stack(podH);
         const cum: number[] = [];
         let acc = 0;
@@ -502,7 +537,7 @@ export function towerRecipe(env: RecipeEnv, slim = false): Concept {
         for (let n = plates.length; n >= 1; n--) {
           const U = cum[n - 1];
           if (U > cap.cap + 0.5) continue;
-          if (U + P + LOBBY_M2 > env.farTotal) continue;
+          if (U + P + LOBBY_M2 > Math.min(env.farTotal, env.hrGfaCap)) continue;
           const units = unitsFor(env, U);
           const need = spacesFor(env, U, P, podH + n * s.upperFloorM, units, units, LOBBY_M2);
           const have = carsPerFloor * k + Math.floor((Ap - LOBBY_M2) / s.parkingM2PerCar);
@@ -552,7 +587,9 @@ export function towerRecipe(env: RecipeEnv, slim = false): Concept {
       const cars = carsPerFloor * k + Math.floor((Ap - LOBBY_M2) / s.parkingM2PerCar);
       const d: Design = { buildings: [bldg], site, parking: { podium: cars, surface: 0, basement: 0 } };
       const gfa = plates.reduce((t, p) => t + areaM2(p), 0) + Ap * (k + 1);
-      if (!best || gfa > best.gfa) best = { d, gfa };
+      // the max-yield tower keeps the most floor area; the slim tower the tallest silhouette (then area)
+      const better = !best || (slim ? z > best.z + 0.05 || (Math.abs(z - best.z) <= 0.05 && gfa > best.gfa) : gfa > best.gfa);
+      if (better) best = { d, gfa, z };
     }
   }
   if (!best) return concept(env, id, name, null, lastRingCut ? 'The 6 m fire-road ring around the podium would leave the plot (MR 33 §3)' : 'No tower plate ≥ ' + s.minPlateWidthM + ' m wide with a 10 × 10 m roof deck fits under the height plane');

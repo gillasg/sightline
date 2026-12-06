@@ -444,7 +444,10 @@ function EnvelopeHeader() {
   const meta = siteMetaFor(site, presetId);
   const road = result.roadEdges[0];
   const roadText = road ? `${shortRoad(roadLabel(road.road))} (${formatNumber(road.widthUsed, road.widthUsed % 1 === 0 ? 0 : 1)} m)` : 'no road frontage';
-  const topM = env.fullAtM < env.heightCapM - 0.05 ? env.fullAtM : env.heightCapM;
+  // FAR-bound: the floor area runs out at full footprint below the legal ceiling, so a slimmer plan can rise higher
+  const farBound = env.fullAtM < env.heightCapM - 0.05;
+  const hasCap = Number.isFinite(env.heightCapM) && env.heightCapM < 1000;
+  const capText = hasCap ? formatLength(env.heightCapM) : 'none';
   const delta = env.maxGfaPractical - other.maxGfaPractical;
   const otherName = shown === 'highrise' ? 'low-rise' : 'high-rise';
 
@@ -455,8 +458,27 @@ function EnvelopeHeader() {
         <span className="text-[12px] text-ink-2">allowed</span>
       </div>
       <div className="num mt-1 text-[11px] text-ink">
-        {shown === 'highrise' ? 'High-rise' : 'Low-rise'} · {formatNumber(env.floors)} floors · {formatLength(topM)} max
+        {shown === 'highrise' ? 'High-rise' : 'Low-rise'} · {formatNumber(env.floors)} fl
+        {farBound ? (
+          <>
+            {' '}
+            <span title="Height at which the allowed floor area is used up when every floor fills the whole buildable footprint">
+              ({formatLength(env.fullAtM)} full-plate
+            </span>
+            {' · '}
+            <span title="Legal height ceiling from the shape rules (height plane, regime limit). Independent of floor area." className="font-medium">
+              cap {capText})
+            </span>
+          </>
+        ) : (
+          <> · {hasCap ? `${capText} height cap` : 'no height cap'}</>
+        )}
       </div>
+      {farBound && hasCap ? (
+        <div className="mt-0.5 text-[10px] leading-snug text-ink-2">
+          Floor area runs out before the height cap: a slimmer plan can rise to {capText}.
+        </div>
+      ) : null}
       <button
         type="button"
         aria-expanded={compare}

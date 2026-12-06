@@ -6,11 +6,11 @@
 import type {
   EngineInput, EngineResult, Envelope, Notice, RuleApplication, Concept, Regime,
 } from '../contracts/engine';
-import type { Road } from '../contracts/site';
+import type { EdgeTag, Road, SiteContext } from '../contracts/site';
 import { RULES } from '../law/rules';
 import { Y10 } from '../law/zones';
-import { farCapM2, roadSetback, bcOpenSpacePct } from '../law/numbers';
-import { guardPlot } from './guard';
+import { farCapM2, roadSetback, bcOpenSpacePct, MR33 } from '../law/numbers';
+import { guardPlot, mapEdgesToInput } from './guard';
 import { buildContext, solveRegime, accessCheck, cutaways, type RoadEdgeIn, type EnvelopeOut, type EnvelopeContext } from './envelope';
 import { runRecipes, type RecipeEnv } from './recipes';
 
@@ -19,7 +19,7 @@ interface Prepared {
   far: ReturnType<typeof farCapM2>;
   ord: EnvelopeOut;
   hr: EnvelopeOut;
-  access: { allowed: boolean; reason?: string };
+  access: { allowed: boolean; reason?: string; gfaCapM2?: number };
   notices: Notice[];
 }
 
@@ -40,11 +40,16 @@ function invalid(input: EngineInput, notices: Notice[], t0: number): EngineResul
   };
 }
 
-/** Resolve edge tags + overrides into engine road edges. */
-function roadEdges(input: EngineInput, n: number): RoadEdgeIn[] {
+/**
+ * Resolve edge tags + overrides into engine road edges. Tags and overrides are indexed on the
+ * submitted plot; `ring` is the guarded one, so each cleaned edge looks up its source edge.
+ */
+function roadEdges(input: EngineInput, ring: EngineInput['plot']): RoadEdgeIn[] {
   const byId = new Map<string, Road>(input.site.roads.map((r) => [r.id, r]));
+  const src = mapEdgesToInput(input.plot, ring);
   const out: RoadEdgeIn[] = [];
-  for (let i = 0; i < n; i++) {
+  for (let j = 0; j < ring.length; j++) {
+    const i = src[j];
     const tag = input.site.edges.find((e) => e.edgeIndex === i);
     const ov = input.overrides.find((o) => o.edgeIndex === i);
     const kind = ov?.kind ?? tag?.kind ?? 'boundary';
@@ -53,7 +58,7 @@ function roadEdges(input: EngineInput, n: number): RoadEdgeIn[] {
     const base = id ? byId.get(id) : undefined;
     if (!base) continue;
     const road: Road = ov?.rowWidth && ov.rowWidth > 0 ? { ...base, rowWidth: ov.rowWidth, rowSource: 'override' } : base;
-    out.push({ edgeIndex: i, road });
+    out.push({ edgeIndex: j, inputEdgeIndex: i, road });
   }
   return out;
 }
@@ -61,15 +66,21 @@ function roadEdges(input: EngineInput, n: number): RoadEdgeIn[] {
 function prepare(input: EngineInput, ring: EngineInput['plot'], notices: Notice[]): Prepared {
   const key = JSON.stringify([ring, input.site.edges, input.site.roads.map((r) => [r.id, r.rowWidth, r.planned?.width]), input.overrides, input.buildingType, input.settings]);
   if (key === cacheKey && cache) return cache;
-  const edges = roadEdges(input, ring.length);
+  const edges = roadEdges(input, ring);
   const ctx = buildContext(ring, edges);
   const s = input.settings;
   const far = farCapM2(ctx.plotAreaM2, Y10.far, s.rainBonusPct);
   const off = new Set<string>(s.rulesOff);
   if (off.has('far')) far.total = ctx.plotAreaM2 * 100;
-  const access = off.has('highrise-access') ? { allowed: true } : accessCheck(ctx, far.total);
+  let access: Prepared['access'] = off.has('highrise-access') ? { allowed: true } : accessCheck(ctx, far.total);
+  // MR 33 §2 asks for an 18 m road only when the building itself exceeds 30,000 m². The plot's FAR
+  // potential is not the building: on a 10–18 m road a high-rise is still allowed, capped at 30,000 m².
+  if (!access.allowed && far.total > MR33.accessLargeGfaM2) {
+    const small = accessCheck(ctx, MR33.accessLargeGfaM2);
+    if (small.allowed) access = { allowed: true, gfaCapM2: MR33.accessLargeGfaM2 };
+  }
   const ord = solveRegime(ctx, 'ordinary', input.buildingType, s, far.total, { allowed: true }, off);
-  const hr = solveRegime(ctx, 'highrise', input.buildingType, s, far.total, access, off);
+  const hr = solveRegime(ctx, 'highrise', input.buildingType, s, far.total, access, off, access.gfaCapM2);
   cache = { ctx, far, ord, hr, access, notices };
   cacheKey = key;
   return cache;
@@ -88,6 +99,7 @@ export function solveEnvelope(input: EngineInput): EngineResult {
   if (z.straddles) notices.push({ severity: 'warn', code: 'plot.straddles', text: `Only ${(z.fractionInY10 * 100).toFixed(0)}% of the plot is in Y.10; Y.10 rules applied to all of it (open question #29).` });
   const p = prepare(input, g.ring, notices);
   const { ctx, far, ord, hr } = p;
+  if (p.access.gfaCapM2) notices.push({ severity: 'info', code: 'highrise.capped', text: `High-rise capped at ${Math.round(p.access.gfaCapM2).toLocaleString('en-US')} m²: an 18 m road is needed above that (MR 33 §2).` });
   if (!ctx.roadEdges.length) notices.push({ severity: 'warn', code: 'road.none', text: 'No public road frontage found: high-rise fails; tap an edge to mark it as a road.' });
   for (const e of ctx.roadEdges) {
     if (e.road.planned) notices.push({ severity: 'info', code: 'road.planned', text: `Planned widening on ${e.road.name}: setbacks and the height plane use the ${e.road.planned.width} m ROW line (Plan §36).` });
@@ -117,12 +129,30 @@ export function solveEnvelope(input: EngineInput): EngineResult {
   };
 }
 
+/**
+ * The site as the guarded plot sees it, for the independent checker: `plot` is `result.plot` and each
+ * edge tag carries that ring's index, taken from the engine's resolved road edges. Passing the raw
+ * `input.site` with `result.plot` mislabels edges whenever guardPlot merged, dropped or reversed vertices.
+ */
+export function guardedSite(input: EngineInput, result: EngineResult): SiteContext {
+  const ring = result.plot;
+  if (!ring?.length) return input.site;
+  const edges: EdgeTag[] = ring.map((_, j) => {
+    const re = result.roadEdges.find((e) => e.edgeIndex === j);
+    const src = input.site.edges.find((e) => e.edgeIndex === (re?.inputEdgeIndex ?? -1));
+    return re
+      ? { edgeIndex: j, kind: 'road', roadId: re.road.id, score: src?.score ?? 1, manual: src?.manual ?? false }
+      : { edgeIndex: j, kind: 'boundary', score: 1, manual: false };
+  });
+  return { ...input.site, plot: ring, edges };
+}
+
 export function solveConcepts(input: EngineInput, result: EngineResult): Concept[] {
   if (result.status === 'invalid') return [];
   const g = guardPlot(input.plot);
   const p = prepare(input, g.ring, []);
   const env: RecipeEnv = {
-    ctx: p.ctx, type: input.buildingType, s: input.settings, farTotal: p.far.total, ord: p.ord, hr: p.hr, access: p.access,
+    ctx: p.ctx, type: input.buildingType, s: input.settings, farTotal: p.far.total, hrGfaCap: p.access.gfaCapM2 ?? Infinity, ord: p.ord, hr: p.hr, access: p.access,
     stationM: input.site.nearestStation?.distM ?? null,
   };
   try {
@@ -174,7 +204,11 @@ function ruleApplications(input: EngineInput, p: Prepared, winner: Regime): Rule
         reading = it.permeableBase === 'provided' ? '50% of open space provided' : '50% of open space required';
         break;
       case 'highrise-access':
-        value = p.access.allowed ? 'Met: ROW ≥ 10 m, frontage ≥ 12 m' : p.access.reason ?? 'Not met';
+        value = !p.access.allowed
+          ? p.access.reason ?? 'Not met'
+          : p.access.gfaCapM2
+            ? `Met up to ${fmt(p.access.gfaCapM2)} m²: road under 18 m caps the building`
+            : 'Met: ROW ≥ 10 m, frontage ≥ 12 m';
         if (!p.access.allowed) status = 'binding';
         break;
       case 'regime':

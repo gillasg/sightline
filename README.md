@@ -16,8 +16,9 @@ building type (condo, hotel, office, retail). Sightline shows:
   by an independent checker (`15/15 PASS`):
   - *Sukhumvit Tower:* podium plus a stepped tower that fills the 2:1 wedge for
     maximum floor area.
-  - *Slim Point Tower:* a slender shaft (about 55–65% of the podium plate)
-    centred on a landscaped podium terrace, so it is taller and less dense.
+  - *Slim Point Tower:* a compact, near-square shaft (about 55–65% of the
+    podium plate) set back towards the rear of a landscaped podium terrace,
+    where the 2:1 plane rises highest, so it is taller and less dense.
   - *Low-Rise Single Block* and *Low-Rise Split Cluster:* under 23 m, with each
     building under 10,000 m².
   - *Courtyard Mid-Rise:* a U-shaped block with arms at least 12 m wide around a
@@ -147,7 +148,7 @@ a real-device figure.
 
 | Metric | Value |
 |---|---|
-| Main JS bundle | 1,097 kB, **298 kB gzip** |
+| Main JS bundle | 1,099 kB, **299 kB gzip** |
 | Engine worker | 189 kB, 55 kB gzip |
 | 2D map (MapLibre, lazy chunk) | 298 kB gzip, loaded only when opened |
 | Preset fixtures (lazy, first frame) | 10–17 kB gzip each |
@@ -163,13 +164,15 @@ GPU frame rate on real desktop and mobile devices has not been measured.
 
 ## Tests
 
-- **112 tests across 17 files** (Vitest): law numbers, envelope, resolver,
-  tiles, road names, formatting, UI registry, sun helpers and an app smoke test.
+- **119 tests across 18 files** (Vitest): law numbers, envelope, resolver,
+  tiles, road names, formatting, UI registry, sun helpers, an app smoke test and
+  a regression test that road tags stay on the right edge when the plot guard
+  merges, drops or re-winds vertices.
 - **Golden checker cases** (D1–D6) with hand-worked expected values.
 - **Fuzz:** 200 random plots (convex, concave, star, sliver, tiny and very large)
-  across all four building types gave 434 designs (all seven recipes, including
+  across all four building types gave 480 designs (all seven recipes, including
   Slim Point Tower and Courtyard), none of which crashed, went non-finite, left
-  the plot or exceeded FAR. The independent checker passes **434 of 434 (100%)**,
+  the plot or exceeded FAR. The independent checker passes **480 of 480 (100%)**,
   including the 6 m fire-road ring on acute-corner plots and the 10 × 10 m roof
   deck on slim tapered tower tops;
   `npm test` now asserts every checker row passes, not just structural safety.

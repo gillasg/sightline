@@ -8,7 +8,7 @@ import { resolveSite } from '../src/data/resolveSite.ts';
 import { PRESETS } from '../src/data/presets.ts';
 import { tileKeysForBBox } from '../src/data/tiles.ts';
 import type { SiteData } from '../src/data/types.ts';
-import { solveEnvelope, solveConcepts } from '../src/engine/solve.ts';
+import { solveEnvelope, solveConcepts, guardedSite } from '../src/engine/solve.ts';
 import { checkConcept } from '../src/checker/index.ts';
 import { defaultSettings } from '../src/contracts/defaults.ts';
 import type { BuildingType, EngineInput } from '../src/contracts/engine.ts';
@@ -40,7 +40,7 @@ function build(id: string, type: BuildingType) {
   }
   result.concepts = solveConcepts(input, result);
   const checks = result.concepts.filter((c) => c.status === 'ok').map((c) =>
-    checkConcept({ plot: result.plot, plotAreaM2: result.plotAreaM2, buildingType: type, settings, roadEdges: result.roadEdges, site, farCapM2: result.farCap.total, concept: c }));
+    checkConcept({ plot: result.plot, plotAreaM2: result.plotAreaM2, buildingType: type, settings, roadEdges: result.roadEdges, site: guardedSite(input, result), farCapM2: result.farCap.total, concept: c }));
   return { p, input, result, checks };
 }
 

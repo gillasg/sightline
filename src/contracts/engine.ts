@@ -123,7 +123,10 @@ export interface Cutaway {
 
 /** A road edge as the engine resolved it (for road chips + checker). */
 export interface ResolvedRoadEdge {
+  /** Edge index in the guarded plot (`EngineResult.plot`). */
   edgeIndex: number;
+  /** The same edge in the submitted plot: site tags and overrides use this index. */
+  inputEdgeIndex?: number;
   road: Road;
   /** Width used (planned if any, else current/override). */
   widthUsed: number;

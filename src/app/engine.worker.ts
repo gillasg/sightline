@@ -5,7 +5,7 @@
  * the main thread drops stale responses and may terminate/respawn us.
  */
 import type { WorkerRequest, WorkerResponse, CheckResult } from '../contracts/engine';
-import { solveEnvelope, solveConcepts } from '../engine/solve';
+import { solveEnvelope, solveConcepts, guardedSite } from '../engine/solve';
 import { checkConcept } from '../checker';
 
 const post = (m: WorkerResponse) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
@@ -29,7 +29,7 @@ self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
         const checks: CheckResult[] = concepts.map((concept) =>
           checkConcept({
             plot: result.plot, plotAreaM2: result.plotAreaM2, buildingType: input.buildingType, settings: input.settings,
-            roadEdges: result.roadEdges, site: input.site, farCapM2: result.farCap.total, concept,
+            roadEdges: result.roadEdges, site: guardedSite(input, result), farCapM2: result.farCap.total, concept,
           }),
         );
         if (latest !== input.rev) return;

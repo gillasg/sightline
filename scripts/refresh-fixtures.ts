@@ -4,7 +4,7 @@
  *   npx tsx scripts/refresh-fixtures.ts
  */
 import { readFileSync, writeFileSync } from 'node:fs';
-import { solveEnvelope, solveConcepts } from '../src/engine/solve.ts';
+import { solveEnvelope, solveConcepts, guardedSite } from '../src/engine/solve.ts';
 import { checkConcept } from '../src/checker/index.ts';
 import type { EngineInput } from '../src/contracts/engine.ts';
 import { tagEdges } from '../src/app/site.ts';
@@ -23,7 +23,7 @@ for (const id of ['soi22', 'narrow-soi', 'corner-l', 'soi26', 'soi22-retail']) {
   }
   result.concepts = solveConcepts(input, result);
   const checks = result.concepts.filter((c) => c.status === 'ok').map((c) =>
-    checkConcept({ plot: result.plot, plotAreaM2: result.plotAreaM2, buildingType: input.buildingType, settings: input.settings, roadEdges: result.roadEdges, site: input.site, farCapM2: result.farCap.total, concept: c }),
+    checkConcept({ plot: result.plot, plotAreaM2: result.plotAreaM2, buildingType: input.buildingType, settings: input.settings, roadEdges: result.roadEdges, site: guardedSite(input, result), farCapM2: result.farCap.total, concept: c }),
   );
   fx.result = result;
   fx.checks = checks;
