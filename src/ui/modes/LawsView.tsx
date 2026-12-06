@@ -249,13 +249,12 @@ export function LawsView() {
             {QUESTIONS.map((q) => (
               <div key={q.id} className="py-2.5">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="num text-[9.5px] text-ink-2">#{q.id}</span>
-                  <span className="text-[11px] font-medium text-ink">{q.question}</span>
+                  <span className="text-[11px] font-medium text-ink">{plain(q.question)}</span>
                   <Chip tone={q.status === 'resolved' ? 'pass' : 'flag'}>
                     {q.status === 'resolved' ? 'Resolved' : 'Engine call'}
                   </Chip>
                 </div>
-                <p className="mt-1 text-[10.5px] leading-relaxed text-ink-2">{q.call}</p>
+                <p className="mt-1 text-[10.5px] leading-relaxed text-ink-2">{plain(q.call)}</p>
               </div>
             ))}
           </div>

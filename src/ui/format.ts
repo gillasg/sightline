@@ -265,6 +265,9 @@ const THAI_DIGITS = '๐๑๒๓๔๕๖๗๘๙';
  */
 export function plain(text: string): string {
   return text
+    // internal research references ("(open question #29)", "(#14)") never reach the UI
+    .replace(/\s*\((?:open question\s*)?#\d+\)/gi, '')
+    .replace(/\s*#\d+\b/g, '')
     .replace(/ข้อ\s*/g, '§')
     .replace(/[๐-๙]/g, (d) => String(THAI_DIGITS.indexOf(d)));
 }

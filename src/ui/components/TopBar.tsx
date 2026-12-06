@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { BuildingType } from '../../contracts/engine';
 import { BUILDING_TYPE_LABEL } from '../../contracts/defaults';
 import { useApp, type Mode, type PresetId } from '../../app/store';
-import { PRESETS, PRESET_SHORT } from '../site';
+import { PRESETS, PRESET_SHORT, isOutsideY10 } from '../site';
 import { formatArea } from '../format';
 import { cn } from '../cn';
 import { Field, POPOVER_CLASS, Segmented, usePopover } from './Primitives';
@@ -26,13 +26,14 @@ function SitePicker({ touch }: { touch?: boolean }) {
 
   const plotArea = useApp((s) => s.result?.plotAreaM2 ?? null);
   const zoneOk = useApp((s) => s.result?.status !== 'invalid');
+  const outside = useApp((s) => isOutsideY10(s.result));
   const unit = useApp((s) => s.settings.areaUnit);
   // One neutral label for every site (preset, drawn or picked building): zone + plot area.
   const label =
     view === 'map' && !hasEntered3D
       ? 'Zone Y.10 Map'
       : plotArea && zoneOk
-        ? `Zone Y.10 · ${formatArea(plotArea, unit)}`
+        ? `${outside ? 'Outside Y.10' : 'Zone Y.10'} · ${formatArea(plotArea, unit)}`
         : 'Selected site';
 
   const pickPreset = (id: PresetId) => {
@@ -95,7 +96,7 @@ function SitePicker({ touch }: { touch?: boolean }) {
 
           <div className="my-1 border-t border-hairline/80" />
 
-          <div className="px-2.5 pb-1 pt-0.5 text-[9px] font-medium uppercase tracking-[0.08em] text-ink-2">
+          <div className="px-2.5 pb-1 pt-0.5 text-[10px] font-medium text-ink-2">
             Example plots
           </div>
           {PRESETS.map((preset) => {

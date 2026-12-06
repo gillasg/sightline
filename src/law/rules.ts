@@ -51,7 +51,7 @@ export const RULES: RuleDef[] = [
   {
     id: 'zone', title: 'Zone Y.10', category: 'zoning', isLaw: true, shapesEnvelope: false,
     summary: 'Plot must lie in one of the 13 Y.10 sub-zones (high-density residential, brown).',
-    detail: 'Zone from the official CPUD land-use plan layer (2556). FAR/OSR from our reading of ข้อ 17, not the layer attributes. A plot crossing the zone edge is flagged (open question #29).',
+    detail: 'Zone from the official CPUD land-use plan layer (2556). FAR/OSR from our reading of ข้อ 17, not the layer attributes. A plot crossing the zone edge is flagged.',
     clauses: [{ short: 'Plan §17', full: `${PLAN}, clause 17`, th: 'ผังเมืองรวม กทม. 2556 ข้อ 17' }],
     questions: [29],
   },

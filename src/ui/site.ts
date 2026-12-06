@@ -77,3 +77,8 @@ export function presetShows(presetId: PresetId): string | null {
   if (presetId === 'custom') return null;
   return PRESETS.find((p) => p.id === presetId)?.shows ?? null;
 }
+
+/** True when the plot lies outside Zone Y.10: designs are a Y.10 preview, never legal there. */
+export function isOutsideY10(result: { notices: { code: string }[] } | null | undefined): boolean {
+  return !!result?.notices.some((n) => n.code === 'plot.outside-y10');
+}

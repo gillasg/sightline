@@ -79,7 +79,6 @@ export function App() {
   const view = useApp((s) => s.view);
   const hasEntered3D = useApp((s) => s.hasEntered3D);
   const mount3D = view === '3d' || hasEntered3D;
-  const tool = useApp((s) => s.tool);
   const sectionOpen = useApp((s) => s.sectionOpen);
   const regimeView = useApp((s) => s.regimeView);
   const selectedConcept = useApp((s) => s.selectedConcept);
@@ -93,7 +92,6 @@ export function App() {
   const setFocusRule = useApp((s) => s.setFocusRule);
   const tunedState = useApp((s) => s.tuned);
   const hoverRule = useApp((s) => s.hoverRule);
-  const setBuildingPick = useApp((s) => s.setBuildingPick);
   // the live tuner replaces the selected massing only once it differs from the generated one
   const tuned = useMemo(
     () => (tunedState && tunedState.out.changed ? { concept: tunedState.out.concept, check: tunedState.check, violations: tunedState.out.violations } : null),
@@ -103,6 +101,8 @@ export function App() {
   const [buildings, setBuildings] = useState<ContextBuilding[]>([]);
   const [water, setWater] = useState<Polygon[]>([]);
   const stationList = useApp((s) => s.siteData?.stations);
+  const zoneFeatures = useApp((s) => s.siteData?.zones);
+  const zonePolys = useMemo(() => (zoneFeatures ?? []).map((z) => z.polygon), [zoneFeatures]);
   const dataBase = import.meta.env.BASE_URL;
 
   // context tiles around the plot (250 m baked tiles): centre snapped to a 200 m grid,
@@ -171,6 +171,7 @@ export function App() {
     const cut = Number(q.get('cut'));
     if (q.get('cut') !== null && Number.isFinite(cut)) st.setSectionCut(cut > 1 ? cut / 100 : cut);
     if (q.get('view') === 'compare') st.setCompareOpen(true);
+    if (q.get('view') === 'map') st.setView('map');
     // a concept named in the link is applied once a result offers it fitted
     // One-shot: selectConcept notifies subscribers synchronously, so without the flag the
     // subscriber below would re-enter itself before it could unsubscribe (stack overflow).
@@ -252,23 +253,6 @@ export function App() {
   const onPlotChange = useCallback((ring: Ring, o: { commit: boolean }) => setPlot(ring, o), [setPlot]);
   const onRefuse = useCallback((msg: string) => setFlash(msg), [setFlash]);
   const onRule = useCallback((r: RuleId) => setFocusRule(r), [setFocusRule]);
-  const onBuildingPick = useCallback(
-    (p: { building: ContextBuilding; screen: [number, number] } | null) =>
-      setBuildingPick(
-        p
-          ? {
-              id: p.building.id,
-              footprint: p.building.footprint,
-              heightM: p.building.height,
-              storeys: p.building.storeys,
-              source: p.building.source,
-              estimated: p.building.estimated,
-              screen: p.screen,
-            }
-          : null,
-      ),
-    [setBuildingPick],
-  );
 
   const viewportMode = mode === 'concepts' ? 'concepts' : 'allowed';
 
@@ -288,13 +272,13 @@ export function App() {
             selectedConcept={selectedConcept}
             focusRule={focusRule}
             editable={viewportMode === 'allowed'}
-            tool={tool}
             sun={sunAt}
             camera={camera}
             viewRequest={viewRequest}
             areaUnit={areaUnit}
             section={sectionOpen ? section3d : null}
             water={water}
+            zones={zonePolys}
             stations={stations}
             transitCentre={stations.length ? transitCentre : null}
             onPlotChange={onPlotChange}
@@ -303,7 +287,6 @@ export function App() {
             onCutawayClick={onRule}
             tuned={viewportMode === 'concepts' ? tuned : null}
             hoverRule={viewportMode === 'allowed' ? hoverRule : null}
-            onBuildingPick={onBuildingPick}
             className="h-full w-full"
           />
         ) : null

@@ -18,7 +18,7 @@ export const COLORS = {
   pass: 0x5c7854,
   passTint: 0xdce6d6,
   flag: 0x9e7832,
-  card: 0xe7e3dc, // context walls: crisp alabaster-ivory (roofs #f4f2ee in shader)
+  card: 0xc9c8c4, // context walls: matte mid-grey so the proposal reads brighter (roofs in shader)
   ground: 0xece9e2, // bright architectural paper ground
   road: 0xd8d5ce, // clean pale warm-slate roads
   roadAbut: 0xcfcbc2, // abutting frontage road ROW
@@ -37,10 +37,11 @@ export const COLORS = {
  * alabaster context (skin = upper floors, base = lobby / shopfront podium).
  */
 const TYPE_COLORS: Record<BuildingType, { skin: number; base: number; parking: number; crown: number; parapet: number }> = {
-  condo: { skin: 0xebe2d0, base: 0xcdbfa6, parking: 0xd2c8b6, crown: 0xd9cfbd, parapet: 0xe6dccb }, // travertine
-  hotel: { skin: 0xe2d1b0, base: 0x3d3731, parking: 0xcfc2a8, crown: 0x8a7a66, parapet: 0xddcba8 }, // champagne limestone, bronze
-  office: { skin: 0xa8b7c2, base: 0xc8d3da, parking: 0xbfc4c8, crown: 0x5f686f, parapet: 0xc9d0d5 }, // silver-blue glass, slate crown
-  retail: { skin: 0xcf9b7a, base: 0x2f2a26, parking: 0xd0b29a, crown: 0xc9a58a, parapet: 0xd6a888 }, // terracotta / sandstone
+  // one calm study-model palette: warm alabaster / pale limestone + misty-slate glass
+  condo: { skin: 0xf4f2ee, base: 0xe4dfd6, parking: 0xe2ded6, crown: 0xe6e2da, parapet: 0xf6f4f0 },
+  hotel: { skin: 0xece8e0, base: 0xddd8ce, parking: 0xe0dcd3, crown: 0xe2ddd4, parapet: 0xf2efe9 },
+  office: { skin: 0xc7d4df, base: 0xd8e1e8, parking: 0xdcdcda, crown: 0xd5dce2, parapet: 0xeef1f3 },
+  retail: { skin: 0xece6dc, base: 0xe2dcd1, parking: 0xe0dbd2, crown: 0xe3ddd3, parapet: 0xf3efe8 },
 };
 
 function hatchMaterial(base: number, line: number, spacing: number, opacity: number): THREE.ShaderMaterial {
@@ -252,9 +253,9 @@ export class ViewMaterials {
     this.parkingSkin = perType((t) => std(T[t].parking, 0.94, 'louvre'));
     this.crown = perType((t) => std(T[t].crown, 0.82, 'crown'));
     this.parapet = perType((t) => std(T[t].parapet, 0.86, null, { side: THREE.DoubleSide }));
-    this.terraceDeck = std(0xe4dccd, 0.95, null, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
-    this.planter = std(0xa9b996, 1, null, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    this.pool = std(0x5f8a8c, 0.18, null, { metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.terraceDeck = std(0xebe7df, 0.95, null, { polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    this.planter = std(0xbcc6b0, 1, null, { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.pool = std(0x9fb2b3, 0.25, null, { metalness: 0.05, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.roofDeck = new THREE.MeshBasicMaterial({ color: COLORS.chalk, side: THREE.DoubleSide });
     this.roadAbut = new THREE.MeshStandardMaterial({ color: COLORS.roadAbut, roughness: 0.98, metalness: 0, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     this.rowEdge = new THREE.LineBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0.55 });

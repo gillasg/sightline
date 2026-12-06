@@ -177,7 +177,7 @@ a real-device figure.
 
 | Metric | Value |
 |---|---|
-| Main JS bundle | 1,281 kB, **350 kB gzip** |
+| Main JS bundle | 1,275 kB, **348 kB gzip** |
 | Engine worker | 189 kB, 55 kB gzip |
 | 2D map (MapLibre, lazy chunk) | 298 kB gzip, loaded only when opened |
 | Preset fixtures (lazy, first frame) | 10–17 kB gzip each |
@@ -195,7 +195,7 @@ GPU frame rate on real desktop and mobile devices has not been measured.
 
 ## Tests
 
-- **350 tests across 23 files** (Vitest): law numbers, envelope, resolver,
+- **353 tests across 24 files** (Vitest): law numbers, envelope, resolver,
   tiles, road names, formatting, UI registry, sun helpers, an app smoke test, a
   regression test that road tags stay on the right edge when the plot guard
   merges, drops or re-winds vertices, the live tuner (untouched at its own

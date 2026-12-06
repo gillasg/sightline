@@ -5,7 +5,6 @@ import { TopBar } from './components/TopBar';
 import { Notices } from './components/Notices';
 import { CanvasToolbar } from './components/CanvasToolbar';
 import { BottomSheet } from './components/BottomSheet';
-import { BuildingCard } from './components/BuildingCard';
 import { PanelContent } from './modes/PanelContent';
 import { CompareOverlay } from './modes/ConceptsPanel';
 import { LawsView } from './modes/LawsView';
@@ -78,7 +77,6 @@ export function AppShell(props: { viewport?: ReactNode }) {
       {in3D ? (
         <>
           <CanvasToolbar />
-          <BuildingCard />
           <CompareOverlay />
           {!lawsOpen ? <BottomSheet /> : null}
         </>

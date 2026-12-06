@@ -22,7 +22,7 @@ import { expandStudyPlot } from './buildingPlot';
 export type PresetId = PresetPlot['id'] | 'custom';
 export type Mode = 'concepts' | 'allowed';
 export type ViewKind = '3d' | 'map';
-export type Tool3D = 'orbit' | 'pick';
+export type Tool3D = 'orbit';
 export type CameraKind = 'perspective' | 'axonometric';
 export type SheetSnap = 'peek' | 'half' | 'full';
 
@@ -39,18 +39,6 @@ export interface ContextHeightCounts {
   recordedBma: number;
   /** Buildings whose height is estimated (levels × 3.2 m, or default). */
   estimated: number;
-}
-
-/** A context building clicked in 3D (redevelop it as the study plot). */
-export interface BuildingPick {
-  id: string;
-  footprint: Ring;
-  heightM: number;
-  storeys?: number;
-  source: 'bma' | 'osm';
-  estimated: boolean;
-  /** Canvas position of the click, CSS px. */
-  screen: [number, number];
 }
 
 export interface TunedState {
@@ -75,7 +63,7 @@ export interface AppState {
   view: ViewKind;
   /** True once the user has entered the 3D study view (controls map return link & URL sync). */
   hasEntered3D: boolean;
-  /** Explicit 3D interaction mode: Orbit (safe default) or Pick building. */
+  /** 3D interaction mode (orbit + plot editing; building picking lives on the 2D map). */
   tool: Tool3D;
   /** True when entering 2D map straight into custom polygon draw mode. */
   mapStartDraw: boolean;
@@ -121,7 +109,6 @@ export interface AppState {
   tuned: TunedState | null;
   /** Rule row under the pointer / keyboard focus in "Allowed Envelope" (3D spotlight). */
   hoverRule: RuleId | null;
-  buildingPick: BuildingPick | null;
 
   setPreset(id: PresetId): void;
   setPlot(plot: Ring, opts?: { commit?: boolean; fromBuilding?: boolean }): void;
@@ -165,7 +152,6 @@ export interface AppState {
   requestTune(params: TuneParams | null): void;
   resetTune(): void;
   setHoverRule(r: RuleId | null): void;
-  setBuildingPick(b: BuildingPick | null): void;
 }
 
 let tuneSeq = 0;
@@ -219,7 +205,7 @@ export const useApp = create<AppState>((set, get) => {
   /** Bump revision and solve. */
   const bump = (patch: Partial<AppState>) => {
     tuneSeq++;
-    set({ tune: null, tuned: null, buildingPick: null, ...patch, rev: get().rev + 1 });
+    set({ tune: null, tuned: null, ...patch, rev: get().rev + 1 });
     get().solve();
   };
   /** Paint the preset's fixture frame (lazy chunk), then solve live. */
@@ -253,8 +239,8 @@ export const useApp = create<AppState>((set, get) => {
     mode: 'concepts',
     lawsOpen: false,
     plotFromBuilding: false,
-    view: 'map',
-    hasEntered3D: false,
+    view: '3d', // land in 3D on the Soi 22 example; the toolbar Map button opens the 2D map
+    hasEntered3D: true,
     tool: 'orbit',
     mapStartDraw: false,
     camera: 'perspective',
@@ -270,7 +256,6 @@ export const useApp = create<AppState>((set, get) => {
     tune: null,
     tuned: null,
     hoverRule: null,
-    buildingPick: null,
     sun: bangkokToday(),
     sectionCut: 0.5,
     conceptView: 'cards',
@@ -298,7 +283,6 @@ export const useApp = create<AppState>((set, get) => {
         overrides: [],
         focusRule: null,
         conceptPicked: false,
-        buildingPick: null,
         plotFromBuilding: false,
         lawsOpen: false,
         tool: 'orbit',
@@ -330,6 +314,10 @@ export const useApp = create<AppState>((set, get) => {
     },
     setSiteData(d) {
       set({ siteData: d, roads: d.roads });
+      // a custom plot set before the data pack arrived (deep link, quick draw) still carries the
+      // preset's zone and roads: resolve it properly now, or an outside-Y.10 plot would read as inside
+      const st = get();
+      if (st.presetId === 'custom') bump({ site: resolveSite(st.plot, d, st.site) });
     },
     setBuildingType(t) {
       const s = defaultSettings(t);
@@ -363,7 +351,6 @@ export const useApp = create<AppState>((set, get) => {
         view: '3d',
         hasEntered3D: true,
         hoverRule: null,
-        buildingPick: null,
         compareOpen: false,
       });
     },
@@ -371,7 +358,6 @@ export const useApp = create<AppState>((set, get) => {
       set({
         lawsOpen: open,
         hoverRule: null,
-        buildingPick: null,
         compareOpen: false,
         ...(!open ? { lawTarget: null } : {}),
       });
@@ -381,7 +367,6 @@ export const useApp = create<AppState>((set, get) => {
       set({
         lawsOpen: true,
         hoverRule: null,
-        buildingPick: null,
         compareOpen: false,
         lawTarget: { ruleId, seq: (st.lawTarget?.seq ?? 0) + 1 },
       });
@@ -395,20 +380,18 @@ export const useApp = create<AppState>((set, get) => {
     setView(v) {
       set({
         view: v,
-        buildingPick: null,
         hoverRule: null,
         ...(v === '3d' ? { hasEntered3D: true, mapStartDraw: false } : {}),
       });
     },
     setTool(t) {
-      set({ tool: t, ...(t === 'orbit' ? { buildingPick: null } : {}) });
+      set({ tool: t });
     },
     enterMapDraw() {
       set({
         view: 'map',
         mapStartDraw: true,
         lawsOpen: false,
-        buildingPick: null,
         hoverRule: null,
         compareOpen: false,
       });
@@ -447,9 +430,6 @@ export const useApp = create<AppState>((set, get) => {
     },
     setHoverRule(r) {
       if (get().hoverRule !== r) set({ hoverRule: r });
-    },
-    setBuildingPick(b) {
-      set({ buildingPick: b });
     },
     setFocusRule(r) {
       set({ focusRule: r });

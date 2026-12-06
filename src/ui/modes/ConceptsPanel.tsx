@@ -30,6 +30,7 @@ import {
   shortConceptName,
 } from '../format';
 import { BuildingFootprintNotice, NothingBuildableCard } from '../components/Notices';
+import { isOutsideY10 } from '../site';
 import { Accordion, EmptyHint, MoreDetails, SectionTitle, Segmented } from '../components/Primitives';
 import { StatuteLink } from '../components/StatuteLink';
 import { UnitsAssumptionsFooter } from '../components/UnitsAssumptionsFooter';
@@ -379,6 +380,7 @@ function Checklist({ check, concept }: { check: CheckResult; concept: Concept })
     .map((x) => x.r);
   const key = [...fails, ...ranked].slice(0, Math.max(4, fails.length));
   const tight = tightestCheck(check, concept);
+  const outside = useApp((s) => isOutsideY10(s.result));
 
   return (
     <section className="border-t border-hairline/80 py-4">
@@ -391,6 +393,12 @@ function Checklist({ check, concept }: { check: CheckResult; concept: Concept })
       >
         Compliance checklist
       </SectionTitle>
+
+      {outside ? (
+        <div data-testid="outside-preview" className="mb-2 rounded-[6px] border border-flag/40 bg-flag/[0.07] px-2.5 py-2 text-[11px] leading-snug text-flag">
+          <span className="font-medium">Preview (outside Y.10).</span> This plot is not in Zone Y.10, so the zone check fails and no design here is legal; the massing shows what Y.10 rules would allow.
+        </div>
+      ) : null}
 
       <div
         data-testid="compliance-header"
@@ -761,8 +769,7 @@ export function ConceptsPanel() {
 
       {/* Selected Strategy Header + 2x2 Metric Grid */}
       <section className="pb-4">
-        <div className="flex items-baseline justify-between gap-2">
-          <span className="text-[10.5px] font-medium text-ink-2">Selected strategy</span>
+        <div className="flex items-baseline justify-end gap-2">
           <span className="text-[10.5px] text-ink-2">{regime}</span>
         </div>
 

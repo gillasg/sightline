@@ -35,15 +35,15 @@ describe('AppShell', () => {
     expect(html).toContain('Shaping rules');
     expect(html).toContain('2:1 Section Cut');
     expect(html).toContain('Site &amp; Roads');
-    expect(html).toContain('Orbit');
-    expect(html).toContain('Pick building');
+    expect(html).toContain('data-testid="toolbar-map"');
+    expect(html).not.toContain('Pick building');
     expect(html).toContain('Draw plot');
     expect(html).toContain('15:00');
   });
 
   it('renders Concept Designs with Max-Yield Tower, Tune massing, and bottom concept switcher', () => {
     const html = renderWithState({ view: '3d', mode: 'concepts', hasEntered3D: true });
-    expect(html).toContain('Selected strategy');
+    expect(html).not.toContain('Selected strategy');
     expect(html).toContain('Max-Yield Tower');
     expect(html).not.toContain('Sukhumvit Tower');
     expect(html).toContain('Compliance checklist');

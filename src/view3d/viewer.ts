@@ -34,10 +34,8 @@ import { SectionLayer, type SectionCut3D } from './sectionLayer';
 import { SiteExtrasLayer, type StationPin } from './siteExtrasLayer';
 import { nearestHandle, HANDLE_HIT_RADIUS_PX } from './handles';
 import { SpotlightLayer } from './spotlightLayer';
-import { buildingBoxes, rayPickBuilding, type BuildingBox } from './pick';
 import type { TunedView } from './conceptLayer';
 import { StudioComposer } from './postprocessing';
-import { extrudePolygons, lineSegmentsGeometry, multiPolygonContourSegments } from './geometry';
 
 export interface ViewerOptions {
   onPlotChange(ring: Ring, o: { commit: boolean }): void;
@@ -45,7 +43,6 @@ export interface ViewerOptions {
   onPinClick?(ruleId: RuleId): void;
   onCutawayClick?(ruleId: RuleId): void;
   /** A clean click on a context building in explicit Pick mode (null: click on empty ground). */
-  onBuildingPick?(pick: { building: ContextBuilding; screen: [number, number] } | null): void;
 }
 
 export interface ViewerView {
@@ -54,7 +51,6 @@ export interface ViewerView {
   selectedConcept: ConceptKind | null;
   focusRule: RuleId | null;
   editable: boolean;
-  tool?: 'orbit' | 'pick';
 }
 
 export interface ViewerStats {
@@ -76,6 +72,8 @@ export interface Viewer {
   setSection(cut: SectionCut3D | null): void;
   /** Canals / water polygons (stations kept in signature for stability). */
   setSiteExtras(water: Polygon[], stations: StationPin[], centre: Vec2 | null): void;
+  /** Zone Y.10 polygons, outlined on the ground. */
+  setZoneOutline(polys: Polygon[]): void;
   /** One-shot camera preset: iso (three-quarter), street (eye level), top (plan). */
   setViewPreset(kind: 'iso' | 'street' | 'top'): void;
   /** Live tuner result for the selected concept (red violating floors), or null. */
@@ -143,12 +141,11 @@ class ViewerImpl implements Viewer {
   private measureLabels: LabelLayer;
   private extras = new SiteExtrasLayer();
   private extrasData: { water: Polygon[]; stations: StationPin[]; centre: Vec2 | null } = { water: [], stations: [], centre: null };
+  private zonePolys: Polygon[] = [];
   private envelopeLayer = new EnvelopeLayer();
   private conceptLayer = new ConceptLayer();
   private spotlight = new SpotlightLayer(this.materials);
   private spotlightRule: RuleId | null = null;
-  private pickHoverGroup = new THREE.Group();
-  private hoveredBuildingId: string | null = null;
   private tuned: TunedView | null = null;
   private plotLayer: PlotLayer;
 
@@ -157,8 +154,6 @@ class ViewerImpl implements Viewer {
   private sunAbove = false;
 
   private buildings: ContextBuilding[] = [];
-  /** 2D boxes of `buildings` for the analytic pick (no triangle raycast on the city mesh). */
-  private buildingBoxes: BuildingBox[] = [];
   private roads: ContextRoad[] = [];
   private plotRing: Ring | null = null;
   private roadEdgeIndices: number[] = [];
@@ -174,7 +169,6 @@ class ViewerImpl implements Viewer {
     selectedConcept: null,
     focusRule: null,
     editable: true,
-    tool: 'orbit',
   };
   private cameraKind: 'perspective' | 'axonometric' = 'perspective';
   private framed = false;
@@ -301,7 +295,6 @@ class ViewerImpl implements Viewer {
     this.sunLight.shadow.normalBias = 0.35;
     this.updateShadowBounds();
 
-    this.pickHoverGroup.name = 'pick-hover';
     this.plotLayer = new PlotLayer(this.materials);
     this.scene.add(
       this.extras.group,
@@ -312,7 +305,6 @@ class ViewerImpl implements Viewer {
       this.conceptLayer.group,
       this.plotLayer.group,
       this.spotlight.group,
-      this.pickHoverGroup,
     );
     this.conceptLayer.group.visible = false;
 
@@ -440,7 +432,6 @@ class ViewerImpl implements Viewer {
   setContext(buildings: ContextBuilding[], roads: { centreline: Vec2[]; width: number; name?: string }[]): void {
     if (this.disposed) return;
     this.buildings = buildings ?? [];
-    this.buildingBoxes = buildingBoxes(this.buildings);
     this.roads = (roads ?? []).map((r) => ({ centreline: r.centreline, width: r.width, name: r.name }));
     this.rebuildContext();
     this.refreshGhosts();
@@ -495,23 +486,16 @@ class ViewerImpl implements Viewer {
   setView(v: ViewerView): void {
     if (this.disposed) return;
     const prev = this.view;
-    const nextTool = v.tool ?? 'orbit';
     this.view = {
       mode: v.mode,
       regime: v.regime,
       selectedConcept: v.selectedConcept,
       focusRule: v.focusRule,
       editable: v.editable,
-      tool: nextTool,
     };
     this.plotLayer.setEditable(v.editable);
     if (!v.editable) this.cancelDrag(true);
-    if (nextTool !== 'pick') {
-      this.clearPickHover();
-      if (!this.drag) this.renderer.domElement.style.cursor = '';
-    } else if (!this.drag) {
-      this.renderer.domElement.style.cursor = 'crosshair';
-    }
+    if (!this.drag) this.renderer.domElement.style.cursor = '';
 
     const relayout = prev.regime !== v.regime || prev.focusRule !== v.focusRule;
     const remass =
@@ -637,6 +621,13 @@ class ViewerImpl implements Viewer {
     this.invalidate();
   }
 
+  setZoneOutline(polys: Polygon[]): void {
+    if (this.disposed) return;
+    this.zonePolys = polys;
+    this.extras.setZoneOutline(polys, this.focus);
+    this.invalidate();
+  }
+
   setSiteExtras(water: Polygon[], stations: StationPin[], centre: Vec2 | null): void {
     if (this.disposed) return;
     this.extrasData = { water, stations, centre };
@@ -647,6 +638,7 @@ class ViewerImpl implements Viewer {
   private rebuildExtras(): void {
     const { water, stations, centre } = this.extrasData;
     this.extras.setWater(water, this.focus);
+    this.extras.setZoneOutline(this.zonePolys, this.focus);
     this.extras.setStations(stations, centre, this.focus);
     this.extraLabels.clear();
     for (const a of this.extras.anchors) this.extraLabels.add({ text: a.text, position: a.position, variant: 'station', edge: a.edge });
@@ -989,7 +981,7 @@ class ViewerImpl implements Viewer {
   };
 
   // ---------------------------------------------------------------------
-  // Plot editing & explicit Pick building
+  // Plot editing
   // ---------------------------------------------------------------------
 
   private cssPoint(e: PointerEvent): Vec2 {
@@ -1083,9 +1075,7 @@ class ViewerImpl implements Viewer {
     if (this.disposed) return;
     if (!this.drag) {
       if (this.pointerIds.size === 0) {
-        if (this.view.tool === 'pick') {
-          this.hoverBuildingAt(e);
-        } else if (this.plotLayer.isEditable) {
+        if (this.plotLayer.isEditable) {
           this.renderer.domElement.style.cursor = this.pickHandle(e) ? 'grab' : '';
         }
       }
@@ -1162,12 +1152,10 @@ class ViewerImpl implements Viewer {
       return;
     }
 
-    // A click (not a drag) picks a cutaway/pin, or in explicit Pick mode selects a neighbor building.
-    // Pick mode is forgiving (10 px, 2.5 s) so a deliberate click is never dropped.
-    const pick = this.view.tool === 'pick';
-    if (down && down.id === e.pointerId && !cancelled && performance.now() - down.time < (pick ? 2500 : 650)) {
+    // A click (not a drag) picks a cutaway or failure pin.
+    if (down && down.id === e.pointerId && !cancelled && performance.now() - down.time < 650) {
       const dist = Math.hypot(e.clientX - down.x, e.clientY - down.y);
-      if (dist <= (pick ? 10 : 5)) this.pickAt(e);
+      if (dist <= 6) this.pickAt(e);
     }
   }
 
@@ -1175,10 +1163,6 @@ class ViewerImpl implements Viewer {
     const camera = this.activeCamera();
     camera.updateMatrixWorld();
     this.raycaster.setFromCamera(this.ndc(e), camera);
-    if (this.view.tool === 'pick') {
-      this.pickBuildingAt(e);
-      return;
-    }
     const targets =
       this.view.mode === 'concepts' ? this.conceptLayer.pinMeshes : this.envelopeLayer.cutawayMeshes();
     const hits = targets.length ? this.raycaster.intersectObjects(targets, false) : [];
@@ -1189,82 +1173,6 @@ class ViewerImpl implements Viewer {
     }
   }
 
-  /**
-   * The context building under the pointer, found analytically (box slab test, then exact
-   * roof / wall hits) instead of raycasting the merged city mesh, which took 0.5–1.5 s per
-   * call. Only the small proposed massing / envelope are raycast, as occluders.
-   */
-  private raycastContextBuilding(e: PointerEvent): ContextBuilding | null {
-    const camera = this.activeCamera();
-    camera.updateMatrixWorld();
-    this.raycaster.setFromCamera(this.ndc(e), camera);
-    const { origin: O, direction: D } = this.raycaster.ray;
-    // THREE frame (x, y up, z = -north) → WORLD (x east, y north, z up); an isometry, so t is shared
-    const o: [number, number, number] = [O.x + this.focus.x, -O.z + this.focus.y, O.y];
-    const d: [number, number, number] = [D.x, -D.z, D.y];
-    const occluders: THREE.Object3D[] = [];
-    if (this.conceptLayer.group.visible) occluders.push(this.conceptLayer.group);
-    if (this.envelopeLayer.group.visible) occluders.push(this.envelopeLayer.group);
-    const block = occluders.length
-      ? this.raycaster.intersectObjects(occluders, true).find((h) => (h.object as THREE.Mesh).isMesh && h.object.visible)
-      : undefined;
-    const hit = rayPickBuilding(this.buildingBoxes, o, d, this.ghostIds, block?.distance ?? Infinity);
-    return hit?.building ?? null;
-  }
-
-  private hoverBuildingAt(e: PointerEvent): void {
-    const building = this.raycastContextBuilding(e);
-    this.renderer.domElement.style.cursor = building ? 'pointer' : 'crosshair';
-    const id = building?.id ?? null;
-    if (id === this.hoveredBuildingId) return;
-    this.clearPickHover();
-    if (!building || building.footprint.length < 3) return;
-    this.hoveredBuildingId = building.id;
-    const poly = [{ outer: building.footprint, holes: [] }];
-    const h = Math.max(3, building.height);
-    const geom = extrudePolygons(poly, this.focus, 0.05, h + 0.08);
-    if (geom) {
-      const mesh = new THREE.Mesh(geom, this.materials.pickHover);
-      mesh.renderOrder = 8;
-      this.pickHoverGroup.add(mesh);
-    }
-    const segs = [
-      ...multiPolygonContourSegments(poly, this.focus, 0.08),
-      ...multiPolygonContourSegments(poly, this.focus, h + 0.08),
-    ];
-    for (const [x, y] of building.footprint) {
-      segs.push([
-        new THREE.Vector3(x - this.focus.x, 0.08, -(y - this.focus.y)),
-        new THREE.Vector3(x - this.focus.x, h + 0.08, -(y - this.focus.y)),
-      ]);
-    }
-    const lineGeo = lineSegmentsGeometry(segs);
-    if (lineGeo) {
-      const lines = new THREE.LineSegments(lineGeo, this.materials.pickHoverEdge);
-      lines.renderOrder = 9;
-      this.pickHoverGroup.add(lines);
-    }
-    this.dirty = true;
-  }
-
-  private clearPickHover(): void {
-    if (this.hoveredBuildingId === null && this.pickHoverGroup.children.length === 0) return;
-    this.hoveredBuildingId = null;
-    this.pickHoverGroup.traverse((o) => {
-      const m = o as THREE.Mesh;
-      if (m.geometry) m.geometry.dispose();
-    });
-    this.pickHoverGroup.clear();
-    this.dirty = true;
-  }
-
-  /** Explicit Pick mode: clicking a neighbor building opens its confirmation card. */
-  private pickBuildingAt(e: PointerEvent): void {
-    if (!this.opts.onBuildingPick) return;
-    const building = this.raycastContextBuilding(e);
-    this.opts.onBuildingPick(building ? { building, screen: this.cssPoint(e) } : null);
-  }
-
   private cancelDrag(revert: boolean): void {
     if (!this.drag) return;
     const drag = this.drag;
@@ -1272,7 +1180,7 @@ class ViewerImpl implements Viewer {
     this.measureLabels.clear();
     this.pendingPlot = null;
     this.controls.enabled = true;
-    this.renderer.domElement.style.cursor = this.view.tool === 'pick' ? 'crosshair' : '';
+    this.renderer.domElement.style.cursor = '';
     if (revert) this.plotLayer.setRing(drag.startRing, this.roadEdgeIndices, this.focus);
     this.invalidate();
   }
@@ -1297,7 +1205,6 @@ class ViewerImpl implements Viewer {
     this.controls.removeEventListener('change', this.onControlsChange);
     this.controls.dispose();
     this.composer?.dispose();
-    this.clearPickHover();
     this.labels.dispose();
     this.extraLabels.dispose();
     this.measureLabels.dispose();

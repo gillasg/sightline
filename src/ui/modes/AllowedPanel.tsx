@@ -152,8 +152,7 @@ function HeroSummary() {
 
   return (
     <section className="pb-4">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[10.5px] font-medium text-ink-2">Allowed Envelope</span>
+      <div className="flex items-baseline justify-end gap-2">
         <span className="num text-[10.5px] text-ink-2">
           {formatNumber(env.floors)} fl · {shown === 'highrise' ? 'High-rise' : 'Low-rise'}
         </span>

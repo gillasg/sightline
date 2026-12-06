@@ -4,6 +4,7 @@ import { cn } from '../cn';
 import { formatArea, formatClock, formatNumber, shortConceptName, SUN_MAX_MINUTES, SUN_MIN_MINUTES } from '../format';
 import { POPOVER_CLASS, usePopover } from './Primitives';
 import { shophouseOpenNote } from '../modes/ConceptsPanel';
+import { isOutsideY10 } from '../site';
 
 const SOLAR_DATES = [
   { date: '2026-03-20', label: 'Equinox' },
@@ -85,8 +86,7 @@ function SunPopoverButton() {
 }
 
 function ToolAndCameraPill() {
-  const tool = useApp((s) => s.tool);
-  const setTool = useApp((s) => s.setTool);
+  const setView = useApp((s) => s.setView);
   const enterMapDraw = useApp((s) => s.enterMapDraw);
   const requestView = useApp((s) => s.requestView);
   const lastView = useApp((s) => s.viewRequest?.kind ?? 'iso');
@@ -107,21 +107,12 @@ function ToolAndCameraPill() {
     >
       <button
         type="button"
-        aria-pressed={tool === 'orbit'}
-        title="Orbit, pan, zoom. In Allowed Envelope: drag corners · drag a midpoint to slide the whole edge · click a midpoint to split it"
-        onClick={() => setTool('orbit')}
-        className={btn(tool === 'orbit')}
+        data-testid="toolbar-map"
+        title="Back to the 2D Bangkok map"
+        onClick={() => setView('map')}
+        className={cn(btn(false), 'font-medium text-ink')}
       >
-        Orbit
-      </button>
-      <button
-        type="button"
-        aria-pressed={tool === 'pick'}
-        title="Click any neighboring building to study its site"
-        onClick={() => setTool('pick')}
-        className={btn(tool === 'pick')}
-      >
-        Pick building
+        Map
       </button>
       <button
         type="button"
@@ -189,6 +180,7 @@ function ConceptSwitcherStrip() {
         const schedule = (live?.out.concept ?? concept).schedule!;
         const check = live?.check ?? checkFor(checks, concept.id);
         const allPass = check ? check.pass === check.total : false;
+        const outside = isOutsideY10(result);
 
         return (
           <button
@@ -208,7 +200,7 @@ function ConceptSwitcherStrip() {
               <span className="truncate text-[11.5px] font-medium leading-tight text-ink">
                 {shortConceptName(concept.name)}
               </span>
-              {check ? (
+              {!outside && check ? (
                 <span
                   data-testid={`badge-${concept.id}`}
                   className={cn(
@@ -224,6 +216,14 @@ function ConceptSwitcherStrip() {
               <span className="font-medium text-ink">{formatArea(schedule.gfaTotal, unit)}</span>
               <span> · {formatNumber(schedule.floors)} fl</span>
             </div>
+            {outside ? (
+              <div
+                data-testid={`badge-${concept.id}`}
+                className="mt-1 self-start rounded-[4px] bg-flag/[0.12] px-1 py-[1px] text-[9px] font-medium leading-tight text-flag"
+              >
+                Preview (outside Y.10)
+              </div>
+            ) : null}
             {(() => {
               const note = result ? shophouseOpenNote(concept, result.plotAreaM2) : null;
               return note ? (
@@ -262,7 +262,6 @@ function ConceptSwitcherStrip() {
  */
 export function CanvasToolbar() {
   const mode = useApp((s) => s.mode);
-  const tool = useApp((s) => s.tool);
   const lawsOpen = useApp((s) => s.lawsOpen);
 
   return (
@@ -273,11 +272,6 @@ export function CanvasToolbar() {
         lawsOpen ? 'lg:right-[408px]' : 'lg:right-[348px]',
       )}
     >
-      {tool === 'pick' ? (
-        <div className="pointer-events-none rounded-full border border-hairline bg-panel/92 px-3 py-1 text-[10.5px] text-ink shadow-sm backdrop-blur-md">
-          Click any neighboring building to study its site
-        </div>
-      ) : null}
       {mode === 'concepts' ? <ConceptSwitcherStrip /> : null}
       <ToolAndCameraPill />
     </div>

@@ -16,6 +16,7 @@ export function Notices() {
   const presetId = useApp((s) => s.presetId);
   const buildingType = useApp((s) => s.buildingType);
   const setBuildingType = useApp((s) => s.setBuildingType);
+  const setView = useApp((s) => s.setView);
   // Dismissed notice keys belong to one plot / preset / type; any change brings every warning back.
   const [dismissed, setDismissed] = useState<{ plot: unknown; presetId: string; type: BuildingType; keys: string[] }>({ plot: null, presetId: '', type: 'condo', keys: [] });
   const current = dismissed.plot === plot && dismissed.presetId === presetId && dismissed.type === buildingType ? dismissed.keys : [];
@@ -61,6 +62,16 @@ export function Notices() {
             {notice.severity === 'error' ? '✗' : notice.severity === 'warn' ? '!' : 'i'}
           </span>
           <span className="min-w-0 flex-1">{plain(notice.text)}</span>
+          {notice.code === 'plot.outside-y10' ? (
+            <button
+              type="button"
+              data-testid="open-2d-map"
+              onClick={() => setView('map')}
+              className="sl-focus -my-0.5 inline-flex h-[22px] shrink-0 items-center rounded-[4px] border border-current/40 bg-panel px-2 text-[10px] font-medium hover:bg-paper"
+            >
+              Open 2D Map
+            </button>
+          ) : null}
           {fix ? (
             <button
               type="button"

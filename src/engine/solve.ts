@@ -93,11 +93,12 @@ export function solveEnvelope(input: EngineInput): EngineResult {
   const notices: Notice[] = [...g.notices];
   if (!g.ok) return invalid(input, notices, t0);
   const z = input.site.zone;
+  // Outside Y.10: never a blank dead end. Solve under Y.10 rules as a hypothetical preview;
+  // the independent checker still fails the zone row, so no design reads as legal.
   if (!z || z.fractionInY10 <= 0.001) {
-    notices.push({ severity: 'error', code: 'plot.outside-y10', text: 'This plot is outside zone Y.10. Sightline only covers Y.10 (high-density residential, brown).' });
-    return invalid(input, notices, t0);
+    notices.push({ severity: 'warn', code: 'plot.outside-y10', text: "Outside Zone Y.10 — Sightline covers Bangkok's 13 Zone Y.10 (brown) areas. Previewing under Y.10 rules." });
   }
-  if (z.straddles) notices.push({ severity: 'warn', code: 'plot.straddles', text: `Only ${(z.fractionInY10 * 100).toFixed(0)}% of the plot is in Y.10; Y.10 rules applied to all of it (open question #29).` });
+  if (z?.straddles) notices.push({ severity: 'warn', code: 'plot.straddles', text: `Only ${(z.fractionInY10 * 100).toFixed(0)}% of the plot is in Y.10; Y.10 rules applied to all of it.` });
   const p = prepare(input, g.ring, notices);
   const { ctx, far, ord, hr } = p;
   if (p.access.gfaCapM2) notices.push({ severity: 'info', code: 'highrise.capped', text: `High-rise capped at ${Math.round(p.access.gfaCapM2).toLocaleString('en-US')} m²: an 18 m road is needed above that (MR 33 §2).` });

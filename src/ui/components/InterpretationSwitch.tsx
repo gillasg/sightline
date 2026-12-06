@@ -34,8 +34,7 @@ export function InterpretationSwitch({
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="flex items-baseline gap-1.5">
-            <span className="num text-[9px] text-flag">#{question.id}</span>
-            <span className="smallcaps text-[9px] leading-none text-flag">{SWITCH_LABEL[question.switch]}</span>
+            <span className="text-[10px] font-medium leading-none text-flag">{SWITCH_LABEL[question.switch]}</span>
           </div>
           {showQuestion ? (
             <p className="mt-1 text-[10px] leading-snug text-ink-2">{question.question}</p>

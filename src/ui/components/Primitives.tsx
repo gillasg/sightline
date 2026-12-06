@@ -12,7 +12,7 @@ export function Field({
 }) {
   return (
     <div className={cn('flex min-w-0 flex-col gap-1.5', className)}>
-      <span className="smallcaps text-[9px] leading-none text-ink-2">{label}</span>
+      <span className="text-[10px] font-medium leading-none text-ink-2">{label}</span>
       {children}
     </div>
   );

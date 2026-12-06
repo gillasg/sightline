@@ -144,12 +144,10 @@ export class ConceptLayer {
     const floorPairs: Array<[THREE.Vector3, THREE.Vector3]> = [];
 
     for (const building of concept.design.buildings) {
-      const roofZ = Math.max(...building.prisms.map((p) => p.z1));
       for (const prism of building.prisms) {
         this.addPrism(prism, focus, materials, ghost, bodyMat, type);
         if (!ghost) this.addParapet(prism, building.prisms, focus, materials, type);
         if (!ghost) this.addTerrace(prism, building.prisms, focus, materials, type);
-        if (!ghost && prism.z1 >= roofZ - 0.05) this.addCrown(prism, building.prisms, focus, materials, type);
         if (!ghost) {
           floorPairs.push(...floorLineSegments(prism.footprint.outer, focus, prism.z0, prism.z1, prism.floors, prism.footprint.holes));
         }
@@ -222,7 +220,7 @@ export class ConceptLayer {
     const area = ringArea(prism.footprint.outer);
     const covered = all.some((o) => o !== prism && Math.abs(o.z0 - prism.z1) < 0.05 && Math.abs(ringArea(o.footprint.outer) - area) < area * 0.01);
     if (covered) return;
-    const h = 0.9;
+    const h = 0.6; // slim parapet rim
     const wall = extrudePolygons([{ outer: prism.footprint.outer, holes: [] }], focus, prism.z1, prism.z1 + h, { caps: false });
     if (!wall) return;
     const mesh = new THREE.Mesh(wall, materials.parapet[type]);
@@ -311,42 +309,6 @@ export class ConceptLayer {
     };
     add(strips, materials.planter, 0.02);
     if (pool) add([pool], materials.pool, 0.03);
-  }
-
-  /**
-   * Mechanical screen on the main roof: a set-back crown box (about 30% of the plate,
-   * 3 m tall) in the type's crown material. Skipped on small or irregular roofs where
-   * the inset would not stay inside the plate.
-   */
-  private addCrown(prism: Prism, all: Prism[], focus: Focus, materials: ViewMaterials, type: BuildingType): void {
-    if (prism.use === 'plant' || prism.z1 < 9) return;
-    if (all.some((o) => o !== prism && o.z0 >= prism.z1 - 0.05)) return;
-    const ring = prism.footprint.outer as Vec2[];
-    const area = ringArea(ring);
-    if (area < 220) return;
-    let cx = 0;
-    let cy = 0;
-    for (const p of ring) {
-      cx += p[0];
-      cy += p[1];
-    }
-    cx /= ring.length;
-    cy /= ring.length;
-    const k = Math.min(0.55, Math.sqrt(Math.min(0.3 * area, 260) / area));
-    const inset = ring.map(([x, y]) => [cx + (x - cx) * k, cy + (y - cy) * k] as Vec2);
-    if (!pointIn([cx, cy], ring) || !inset.every((p) => pointIn(p, ring))) return;
-    const g = extrudePolygons([{ outer: inset, holes: [] }], focus, prism.z1, prism.z1 + 3);
-    if (!g) return;
-    constantAttribute(g, 'aFloor', [prism.z1, 3]);
-    const mesh = new THREE.Mesh(g, materials.crown[type]);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    mesh.renderOrder = 5;
-    this.group.add(mesh);
-    const edges = new THREE.EdgesGeometry(g, 30);
-    const lines = new THREE.LineSegments(edges, materials.conceptEdge);
-    lines.renderOrder = 7;
-    this.group.add(lines);
   }
 
   private addPins(check: CheckResult | null, focus: Focus, materials: ViewMaterials): void {

@@ -45,7 +45,7 @@ export const QUESTIONS: OpenQuestion[] = [
   { id: 30, status: 'call', question: 'bb02/bb25 residential-only zones?', call: 'Binding (stricter): non-residential uses fail inside.' },
   { id: 31, status: 'call', question: 'CAAT navaid zones?', call: 'Not checked; flagged.' },
   { id: 32, status: 'call', question: 'Plan annex road lists?', call: 'Official ROW widths used, flagged "subject to the annex list".' },
-  { id: 33, status: 'call', question: '2505 residential-only areas (Phaya Thai)?', call: 'Same as #30 until the 2505 text is read.' },
+  { id: 33, status: 'call', question: '2505 residential-only areas (Phaya Thai)?', call: 'Treated like the other 2505 residential-only areas until the 2505 text is read.' },
   { id: 34, status: 'call', question: 'ROW edge position?', call: 'Centreline ± ROW/2 (assumes a centred ROW).' },
   { id: 35, status: 'call', question: 'Does a shared basement join two blocks into one building?', call: 'Yes (conservative). Low-rise recipes use surface or podium parking only.' },
   { id: 36, status: 'call', question: '50% permeable: of open space provided or required? And the fire road?', call: '50% of open space provided (literal, stricter); the paved 6 m fire road never counts.', switch: 'permeableBase' },

@@ -117,7 +117,15 @@ export async function loadTiles(bbox: BBox, baseUrl?: string): Promise<ContextTi
     throw new Error(`Sightline data: refusing ${keys.length} tiles for one bbox`);
   }
   const base = dataBaseUrl(baseUrl);
-  return Promise.all(keys.map((key) => loadTile(key, base)));
+  // Tiles outside the baked area are empty squares: skip the request (no 404 in the console).
+  let known: Set<string> | null = null;
+  try {
+    const list = (await loadSiteData(baseUrl)).manifest?.tiles;
+    if (Array.isArray(list) && list.length) known = new Set(list);
+  } catch {
+    /* no manifest: fetch every tile and fall back to empty ones */
+  }
+  return Promise.all(keys.map((key) => (known && !known.has(key) ? emptyTile(key) : loadTile(key, base))));
 }
 
 /** Test/debug hook: drop the in-memory caches. */

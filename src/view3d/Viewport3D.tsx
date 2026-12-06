@@ -25,13 +25,14 @@ export interface Viewport3DProps {
   focusRule: RuleId | null;
   editable?: boolean;
   /** Explicit interaction mode: 'orbit' (default, safe) or 'pick' (click neighbor buildings). */
-  tool?: 'orbit' | 'pick';
   sun: Date;
   camera?: 'perspective' | 'axonometric';
   areaUnit?: 'm2' | 'sqwah' | 'sqft';
   section?: SectionCut3D | null;
   /** Canal / water polygons from the context tiles. */
   water?: Polygon[];
+  /** Zone Y.10 polygons (outlined on the 3D ground). */
+  zones?: Polygon[];
   /** Nearby rail stations (unused in quiet studio mode, kept for API stability). */
   stations?: StationPin[];
   /** Plot centre (unused in quiet studio mode, kept for API stability). */
@@ -47,7 +48,6 @@ export interface Viewport3DProps {
   /** Rule row being hovered / focused: lit up in 3D. */
   hoverRule?: RuleId | null;
   /** Clean click on a context building in explicit Pick mode (null: empty ground). */
-  onBuildingPick?: ViewerOptions['onBuildingPick'];
   className?: string;
   style?: CSSProperties;
 }
@@ -67,7 +67,6 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
     onRefuse: props.onRefuse,
     onPinClick: props.onPinClick,
     onCutawayClick: props.onCutawayClick,
-    onBuildingPick: props.onBuildingPick,
   });
 
   useEffect(() => {
@@ -76,7 +75,6 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
       onRefuse: props.onRefuse,
       onPinClick: props.onPinClick,
       onCutawayClick: props.onCutawayClick,
-      onBuildingPick: props.onBuildingPick,
     };
   });
 
@@ -88,7 +86,6 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
       onRefuse: (msg) => optsRef.current.onRefuse(msg),
       onPinClick: (ruleId) => optsRef.current.onPinClick?.(ruleId),
       onCutawayClick: (ruleId) => optsRef.current.onCutawayClick?.(ruleId),
-      onBuildingPick: (pick) => optsRef.current.onBuildingPick?.(pick),
     });
     viewerRef.current = viewer;
     // UI chrome tagged data-chrome="top|right|bottom" covers parts of the canvas; keep labels clear of it
@@ -124,7 +121,6 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
   const checks = props.checks ?? NO_CHECKS;
   const roadEdges = props.roadEdgeIndices ?? NO_EDGES;
   const editable = props.editable ?? true;
-  const tool = props.tool ?? 'orbit';
   const camera = props.camera ?? 'perspective';
   const sunTime = props.sun instanceof Date ? props.sun.getTime() : new Date(props.sun).getTime();
 
@@ -146,10 +142,9 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
       regime: props.regime,
       selectedConcept: props.selectedConcept,
       focusRule: props.focusRule,
-      editable: editable && tool === 'orbit',
-      tool,
+      editable,
     });
-  }, [props.mode, props.regime, props.selectedConcept, props.focusRule, editable, tool]);
+  }, [props.mode, props.regime, props.selectedConcept, props.focusRule, editable]);
 
   useEffect(() => {
     viewerRef.current?.setSun(new Date(sunTime));
@@ -165,6 +160,10 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
   }, [section]);
 
   const water = props.water ?? NO_WATER;
+  const zones = props.zones ?? NO_WATER;
+  useEffect(() => {
+    viewerRef.current?.setZoneOutline(zones);
+  }, [zones]);
   const stations = props.stations ?? NO_STATIONS;
   const transitCentre = props.transitCentre ?? null;
   useEffect(() => {

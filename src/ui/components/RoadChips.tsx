@@ -82,7 +82,7 @@ export function RoadChips() {
               <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', flag ? 'bg-flag' : 'bg-ink/70')} aria-hidden="true" />
               <span className="truncate">{rowLabel(group.edge, group.overridden)}</span>
               {group.edges.length > 1 ? <span className="num text-[9px] opacity-70">×{group.edges.length}</span> : null}
-              {flag ? <span className="smallcaps text-[8px]">unofficial</span> : null}
+              {flag ? <span className="text-[9px]">unofficial</span> : null}
               {group.edge.road.planned ? (
                 <span className="num text-[9px]">
                   → {formatNumber(group.edge.road.planned.width, 0)} m planned
@@ -98,7 +98,7 @@ export function RoadChips() {
         if (!group) return null;
         return (
           <div className="rounded-[2px] border border-flag/50 bg-flag/5 px-2 py-2">
-            <span className="smallcaps block text-[9px] text-flag">
+            <span className="block text-[10px] font-medium text-flag">
               Road width override (m)
             </span>
             <div className="mt-1 flex items-center gap-1.5">
