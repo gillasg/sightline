@@ -47,10 +47,13 @@ building type (condo, hotel, office, retail). Sightline shows:
   translucent brick red in 3D, the compliance header names the tightest overrun
   (for example "Height plane exceeded by +10.7 m"), and "Snap to legal"
   restores the generated, fully passing scheme.
-- **Redevelop a neighbour:** click any existing building in 3D to see its
-  recorded height and size, then "Use as study plot" turns its cleaned footprint
-  into the plot and solves it live. The 2D map has a search over the 61 baked
-  rail stations and every named road.
+- **Redevelop a neighbour:** on the 2D map (one click from 3D with the Map
+  button), click any existing building and its cleaned wall outline becomes the
+  plot; "+6 m lot margin" estimates the land around it. The 2D map has a search
+  over the 61 baked rail stations and every named road.
+- **Outside Zone Y.10:** the Y.10 edge is drawn on the 3D ground; a plot beyond
+  it is still solved as a labelled Y.10 preview, and the checker fails its zone
+  check, so nothing there reads as legal.
 - **The sightline section:** a live 2D cut A–A′ showing the 2:1 height plane
   from the far ROW line. A slider moves the cut across the frontage, and the
   same cut is drawn on the 3D site.
