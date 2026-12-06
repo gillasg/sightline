@@ -111,11 +111,50 @@ function SitePicker({ touch }: { touch?: boolean }) {
   );
 }
 
+/**
+ * One-time nudge after a new plot lands in 3D while Allowed Envelope is the mode: the envelope
+ * shows what is allowed, Concept Designs shows buildings. Body switches mode; × just closes.
+ */
+function ConceptsCoachmark({ onGo, onClose }: { onGo: () => void; onClose: () => void }) {
+  return (
+    <div
+      role="dialog"
+      aria-label="Tip"
+      data-testid="concepts-coachmark"
+      className="absolute left-0 top-[calc(100%+9px)] z-40 w-[min(264px,calc(100vw-32px))] sm:left-1/2 sm:-translate-x-1/2"
+    >
+      <span
+        aria-hidden="true"
+        className="absolute -top-[5px] left-[28px] h-2.5 w-2.5 rotate-45 border-l border-t border-hairline bg-panel sm:left-1/2 sm:-ml-[5px]"
+      />
+      <div className="relative flex items-start gap-1 rounded-[9px] border border-hairline bg-panel py-1.5 pl-3 pr-1 shadow-[0_8px_24px_rgba(28,25,23,0.14)]">
+        <button
+          type="button"
+          onClick={onGo}
+          className="sl-focus flex-1 py-0.5 text-left text-[11.5px] leading-snug text-ink"
+        >
+          Switch to <span className="font-medium underline decoration-hairline underline-offset-2">Concept Designs</span> to see full 3D building options.
+        </button>
+        <button
+          type="button"
+          aria-label="Dismiss tip"
+          onClick={onClose}
+          className="sl-focus inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-[4px] text-[14px] leading-none text-ink-3 hover:bg-paper hover:text-ink"
+        >
+          ×
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function ModeSwitch({ full, touch }: { full?: boolean; touch?: boolean }) {
   const mode = useApp((s) => s.mode);
   const view = useApp((s) => s.view);
   const setMode = useApp((s) => s.setMode);
   const setView = useApp((s) => s.setView);
+  const coach = useApp((s) => s.coachConcepts && s.view === '3d' && s.mode === 'allowed');
+  const dismissCoach = useApp((s) => s.dismissCoach);
 
   const pickMode = (next: Mode) => {
     setMode(next);
@@ -135,9 +174,10 @@ function ModeSwitch({ full, touch }: { full?: boolean; touch?: boolean }) {
     >
       {MODES.map((m) => {
         const active = mode === m.value && view === '3d';
+        const anchor = coach && m.value === 'concepts';
         return (
+          <span key={m.value} className={cn('relative inline-flex', full && 'flex-1')}>
           <button
-            key={m.value}
             type="button"
             role="tab"
             aria-selected={active}
@@ -145,7 +185,7 @@ function ModeSwitch({ full, touch }: { full?: boolean; touch?: boolean }) {
             className={cn(
               'sl-focus whitespace-nowrap rounded-[5px] px-3 transition-colors',
               touch ? 'min-h-[38px] text-[11.5px]' : 'h-[28px] text-[11.5px]',
-              full && 'flex-1 px-2',
+              full && 'w-full px-2',
               active
                 ? 'bg-panel font-medium text-ink shadow-[0_1px_2px_rgba(28,25,23,0.08)]'
                 : 'text-ink-2 hover:text-ink',
@@ -154,6 +194,8 @@ function ModeSwitch({ full, touch }: { full?: boolean; touch?: boolean }) {
             <span className="hidden sm:inline">{m.label}</span>
             <span className="sm:hidden">{m.short}</span>
           </button>
+          {anchor ? <ConceptsCoachmark onGo={() => pickMode('concepts')} onClose={dismissCoach} /> : null}
+          </span>
         );
       })}
     </div>

@@ -133,6 +133,11 @@ export interface AppState {
   openLaw(ruleId: RuleId): void;
   closeLaws(): void;
   setView(v: ViewKind): void;
+  /** Coachmark under Concept Designs after entering 3D on a new plot in Allowed Envelope. */
+  coachConcepts: boolean;
+  /** Plot/preset when the 2D map was opened, to tell a new pick from "Back to 3D". */
+  mapOpenedOn: { plot: Ring; presetId: PresetId } | null;
+  dismissCoach(): void;
   setTool(t: Tool3D): void;
   enterMapDraw(): void;
   clearMapStartDraw(): void;
@@ -295,6 +300,10 @@ export const useApp = create<AppState>((set, get) => {
         lawsOpen: false,
         tool: 'orbit',
         ...(id !== 'custom' ? { view: '3d' as const, hasEntered3D: true } : {}),
+        // picked from the 2D map straight into 3D: same coachmark rule as setView
+        ...(id !== 'custom' && get().view === 'map'
+          ? { coachConcepts: get().mode === 'allowed' && get().mapOpenedOn?.presetId !== id, mapOpenedOn: null }
+          : {}),
       });
       showPreset(id, get().buildingType);
     },
@@ -374,6 +383,7 @@ export const useApp = create<AppState>((set, get) => {
     },
     setMode(m) {
       set({
+        coachConcepts: false,
         mode: m,
         view: '3d',
         hasEntered3D: true,
@@ -404,18 +414,32 @@ export const useApp = create<AppState>((set, get) => {
         lawTarget: null,
       });
     },
+    coachConcepts: false,
+    mapOpenedOn: null,
+    dismissCoach() {
+      set({ coachConcepts: false });
+    },
     setView(v) {
+      const st = get();
+      const fromMap = v === '3d' && st.view === 'map';
+      const opened = st.mapOpenedOn;
+      const changed = !opened || opened.plot !== st.plot || opened.presetId !== st.presetId;
       set({
         view: v,
         hoverRule: null,
         ...(v === '3d' ? { hasEntered3D: true, mapStartDraw: false } : {}),
+        ...(v === 'map' ? { coachConcepts: false, mapOpenedOn: { plot: st.plot, presetId: st.presetId } } : {}),
+        ...(fromMap ? { coachConcepts: st.mode === 'allowed' && changed, mapOpenedOn: null } : {}),
       });
     },
     setTool(t) {
       set({ tool: t });
     },
     enterMapDraw() {
+      const st = get();
       set({
+        coachConcepts: false,
+        mapOpenedOn: { plot: st.plot, presetId: st.presetId },
         view: 'map',
         mapStartDraw: true,
         lawsOpen: false,

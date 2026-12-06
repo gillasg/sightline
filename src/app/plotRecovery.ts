@@ -61,7 +61,8 @@ export function tallNeighbour(plot: Ring, buildings: readonly ContextBuilding[],
   }
   if (!best) return null;
   const h = Math.round(best.height / 5) * 5;
-  const label = best.name ? `${best.name} (~${h} m)` : `a ~${h} m building`;
+  // English names only on the surface UI (OSM names are often Thai script)
+  const label = best.name && !/[\u0E00-\u0E7F]/.test(best.name) ? `${best.name} (~${h} m)` : `a ~${h} m building`;
   return { building: best, label };
 }
 
