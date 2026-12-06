@@ -5,7 +5,7 @@
  * the main thread drops stale responses and may terminate/respawn us.
  */
 import type { WorkerRequest, WorkerResponse, CheckResult } from '../contracts/engine';
-import { solveEnvelope, solveConcepts, guardedSite } from '../engine/solve';
+import { solveEnvelope, solveConcepts, guardedSite, tuneFor } from '../engine/solve';
 import { checkConcept } from '../checker';
 
 const post = (m: WorkerResponse) => (self as unknown as DedicatedWorkerGlobalScope).postMessage(m);
@@ -13,6 +13,23 @@ let latest = 0;
 
 self.onmessage = (ev: MessageEvent<WorkerRequest>) => {
   const msg = ev.data;
+  if (msg.type === 'tune') {
+    // live tuner: re-stack the concept, then the independent checker measures it (never the tuner)
+    const { seq, input, concept, params } = msg.req;
+    try {
+      const t0 = performance.now();
+      const t = tuneFor(input, concept, params);
+      if (!t) {
+        post({ type: 'error', rev: -1, message: 'Tuner: plot is not valid' });
+        return;
+      }
+      const check = checkConcept({ ...t.checkInput, buildingType: input.buildingType, settings: input.settings, concept: t.out.concept });
+      post({ type: 'tuned', seq, out: t.out, check, ms: performance.now() - t0 });
+    } catch (e) {
+      post({ type: 'error', rev: -1, message: `Tuner: ${(e as Error).message}` });
+    }
+    return;
+  }
   if (msg.type !== 'solve') return;
   const input = msg.input;
   latest = input.rev;

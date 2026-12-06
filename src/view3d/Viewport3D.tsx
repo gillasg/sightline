@@ -10,6 +10,7 @@ import type { StationPin } from './siteExtrasLayer';
 import type { RuleId } from '../contracts/rules';
 import type { ContextBuilding } from '../contracts/site';
 import { createViewer, type Viewer, type ViewerOptions } from './viewer';
+import type { TunedView } from './conceptLayer';
 
 export interface Viewport3DProps {
   buildings?: ContextBuilding[];
@@ -40,6 +41,12 @@ export interface Viewport3DProps {
   onRefuse(msg: string): void;
   onPinClick?(ruleId: RuleId): void;
   onCutawayClick?(ruleId: RuleId): void;
+  /** Live tuner output for the selected concept (red violating floors). */
+  tuned?: TunedView | null;
+  /** Rule row being hovered / focused: lit up in 3D. */
+  hoverRule?: RuleId | null;
+  /** Clean click on a context building (null: empty ground). */
+  onBuildingPick?: ViewerOptions['onBuildingPick'];
   className?: string;
   style?: CSSProperties;
 }
@@ -60,6 +67,7 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
     onRefuse: props.onRefuse,
     onPinClick: props.onPinClick,
     onCutawayClick: props.onCutawayClick,
+    onBuildingPick: props.onBuildingPick,
   });
 
   useEffect(() => {
@@ -68,6 +76,7 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
       onRefuse: props.onRefuse,
       onPinClick: props.onPinClick,
       onCutawayClick: props.onCutawayClick,
+      onBuildingPick: props.onBuildingPick,
     };
   });
 
@@ -79,6 +88,7 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
       onRefuse: (msg) => optsRef.current.onRefuse(msg),
       onPinClick: (ruleId) => optsRef.current.onPinClick?.(ruleId),
       onCutawayClick: (ruleId) => optsRef.current.onCutawayClick?.(ruleId),
+      onBuildingPick: (pick) => optsRef.current.onBuildingPick?.(pick),
     });
     viewerRef.current = viewer;
     // UI chrome tagged data-chrome="top|right|bottom" covers parts of the canvas; keep labels clear of it
@@ -168,6 +178,16 @@ export function Viewport3D(props: Viewport3DProps): JSX.Element {
   useEffect(() => {
     if (viewSeq > 0) viewerRef.current?.setViewPreset(viewKind);
   }, [viewSeq, viewKind]);
+
+  const tuned = props.tuned ?? null;
+  useEffect(() => {
+    viewerRef.current?.setTuned(tuned);
+  }, [tuned]);
+
+  const hoverRule = props.hoverRule ?? null;
+  useEffect(() => {
+    viewerRef.current?.setSpotlight(hoverRule);
+  }, [hoverRule, props.mode, props.regime]);
 
   const areaUnit = props.areaUnit ?? 'm2';
   useEffect(() => {

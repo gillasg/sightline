@@ -4,7 +4,7 @@
  * failure pins from the checker.
  */
 import * as THREE from 'three';
-import type { CheckResult, Concept, ConceptKind, EngineResult, Prism } from '../contracts/engine';
+import type { CheckResult, Concept, ConceptKind, EngineResult, Prism, TuneViolation } from '../contracts/engine';
 import type { RuleId } from '../contracts/rules';
 import type { Focus } from './frame';
 import {
@@ -15,6 +15,13 @@ export interface PinLabel {
   ruleId: RuleId;
   text: string;
   position: THREE.Vector3;
+}
+
+/** Live tuner output that replaces the selected concept (and its check) in the view. */
+export interface TunedView {
+  concept: Concept;
+  check: CheckResult;
+  violations: TuneViolation[];
 }
 
 export class ConceptLayer {
@@ -46,6 +53,7 @@ export class ConceptLayer {
     selected: ConceptKind | null,
     focus: Focus,
     materials: ViewMaterials,
+    tuned: TunedView | null = null,
   ): void {
     this.clear();
     const concepts = result?.concepts ?? [];
@@ -56,11 +64,54 @@ export class ConceptLayer {
       for (const c of concepts) if (c.design) this.addDesign(c, focus, materials, true);
     }
 
-    const chosen = selected ? concepts.find((c) => c.id === selected && c.design) ?? null : null;
+    const generated = selected ? concepts.find((c) => c.id === selected && c.design) ?? null : null;
+    const live = generated && tuned && tuned.concept.id === generated.id && tuned.concept.design ? tuned : null;
+    const chosen = live ? live.concept : generated;
     if (chosen) {
       this.addSite(chosen, focus, materials);
       this.addDesign(chosen, focus, materials, false);
-      this.addPins(checks.find((c) => c.conceptId === chosen.id) ?? null, focus, materials);
+      if (live) this.addViolations(live.violations, focus, materials);
+      this.addPins(live ? live.check : checks.find((c) => c.conceptId === chosen.id) ?? null, focus, materials);
+    }
+  }
+
+  /**
+   * Tuned floors that break a rule, in translucent brick, a hair proud of the massing
+   * so the red reads over the white faces instead of z-fighting with them.
+   */
+  private addViolations(violations: TuneViolation[], focus: Focus, materials: ViewMaterials): void {
+    const pairs: Array<[THREE.Vector3, THREE.Vector3]> = [];
+    for (const v of violations) {
+      if (!(v.z1 > v.z0) || v.footprint.outer.length < 3) continue;
+      const g = extrudeRing(v.footprint.outer, focus, v.z0 + 0.02, v.z1 + 0.04, v.footprint.holes);
+      if (!g) continue;
+      g.computeBoundingBox();
+      const bb = g.boundingBox!;
+      const cx = (bb.min.x + bb.max.x) / 2;
+      const cz = (bb.min.z + bb.max.z) / 2;
+      const sx = 1 + 0.3 / Math.max(1, bb.max.x - bb.min.x);
+      const sz = 1 + 0.3 / Math.max(1, bb.max.z - bb.min.z);
+      g.translate(-cx, 0, -cz);
+      g.scale(sx, 1, sz);
+      g.translate(cx, 0, cz);
+      g.computeBoundingSphere();
+      const mesh = new THREE.Mesh(g, materials.violation);
+      mesh.renderOrder = 12;
+      mesh.name = 'violation';
+      mesh.userData.ruleId = v.ruleId;
+      this.group.add(mesh);
+      const edges = new THREE.EdgesGeometry(g, 30);
+      const pos = edges.getAttribute('position');
+      for (let i = 0; i + 1 < pos.count; i += 2) {
+        pairs.push([new THREE.Vector3().fromBufferAttribute(pos, i), new THREE.Vector3().fromBufferAttribute(pos, i + 1)]);
+      }
+      edges.dispose();
+    }
+    const lg = lineSegmentsGeometry(pairs);
+    if (lg) {
+      const l = new THREE.LineSegments(lg, materials.violationEdge);
+      l.renderOrder = 13;
+      this.group.add(l);
     }
   }
 

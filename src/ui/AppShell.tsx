@@ -8,6 +8,7 @@ import { BottomSheet } from './components/BottomSheet';
 import { ReferenceDrawer } from './components/ReferenceDrawer';
 import { PanelContent } from './modes/PanelContent';
 import { PrintSheet } from './PrintSheet';
+import { BuildingCard } from './components/BuildingCard';
 
 /** MapLibre is deliberately a lazy chunk; its CSS lives inside that chunk too. */
 const MapView = lazy(() => import('./map/MapView'));
@@ -66,6 +67,7 @@ export function AppShell(props: { viewport?: ReactNode }) {
         <>
           <SunChip />
           <ViewChip />
+          <BuildingCard />
         </>
       )}
       <BottomSheet />

@@ -129,8 +129,29 @@ export class ViewMaterials {
   readonly pin: THREE.MeshBasicMaterial;
   readonly flash: THREE.LineBasicMaterial;
   readonly site: Record<string, THREE.MeshBasicMaterial>;
+  /** Tuned floors that break a rule: translucent brick. */
+  readonly violation: THREE.MeshBasicMaterial;
+  readonly violationEdge: THREE.LineBasicMaterial;
+  /** Whisper-light dashed wireframe up to the legal height ceiling. */
+  readonly capWire: THREE.LineDashedMaterial;
+  readonly capWireStrong: THREE.LineDashedMaterial;
+  /** Hover-a-rule spotlight (opacity animated by the spotlight layer). */
+  readonly spotRed: THREE.MeshBasicMaterial;
+  readonly spotRedEdge: THREE.LineBasicMaterial;
+  readonly spotRedFaint: THREE.MeshBasicMaterial;
+  readonly spotSage: THREE.MeshBasicMaterial;
+  readonly spotInk: THREE.MeshBasicMaterial;
 
   constructor() {
+    this.violation = new THREE.MeshBasicMaterial({ color: 0xc44536, transparent: true, opacity: 0.5, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    this.violationEdge = new THREE.LineBasicMaterial({ color: 0xc44536, transparent: true, opacity: 0.95 });
+    this.capWire = new THREE.LineDashedMaterial({ color: COLORS.ink2, dashSize: 1.2, gapSize: 1.1, transparent: true, opacity: 0.32, depthWrite: false });
+    this.capWireStrong = new THREE.LineDashedMaterial({ color: COLORS.ink, dashSize: 1.4, gapSize: 0.9, transparent: true, opacity: 0.85, depthWrite: false });
+    this.spotRed = new THREE.MeshBasicMaterial({ color: COLORS.fail, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    this.spotRedEdge = new THREE.LineBasicMaterial({ color: COLORS.fail, transparent: true, opacity: 0, depthWrite: false });
+    this.spotRedFaint = new THREE.MeshBasicMaterial({ color: COLORS.fail, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    this.spotSage = new THREE.MeshBasicMaterial({ color: COLORS.pass, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+    this.spotInk = new THREE.MeshBasicMaterial({ color: COLORS.ink, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
     this.envelope = new THREE.MeshStandardMaterial({
       color: COLORS.envelope,
       roughness: 1,

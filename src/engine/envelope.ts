@@ -372,6 +372,24 @@ export function solveRegime(
     if (a >= 1) ceiling = tops[i];
     else break;
   }
+  // the taller volume the shape rules still allow once FAR has stopped the full-plate stack:
+  // a few outlines up to the ceiling, drawn as a whisper-light wireframe
+  const capOutlines: { z: number; area: MultiPolygon }[] = [];
+  if (access.allowed && slices.length && regime === 'highrise') {
+    const from = slices.length;
+    let to = from;
+    for (let i = from; i < raw.length; i++) {
+      if (areaM2(intersect(raw[i], groundFp)) >= 1) to = i + 1;
+      else break;
+    }
+    const n = to - from;
+    if (n > 0) {
+      const step = Math.max(1, Math.ceil(n / 10));
+      for (let i = from; i < to; i += step) capOutlines.push({ z: tops[i], area: f.multi(clean(intersect(raw[i], groundFp), 0.5)) });
+      const last = to - 1;
+      if ((last - from) % step !== 0) capOutlines.push({ z: tops[last], area: f.multi(clean(intersect(raw[last], groundFp), 0.5)) });
+    }
+  }
   const waterfall = buildWaterfall(ctx, regime, t, s, farTotal, cap, raw, tops, groundFp, legal, practical, access.allowed, fireT);
   return {
     envelope: {
@@ -387,6 +405,7 @@ export function solveRegime(
       maxGfaPractical: practical,
       floors: slices.length,
       waterfall,
+      capOutlines,
     },
     raw,
     tops,

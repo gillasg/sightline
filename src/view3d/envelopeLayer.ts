@@ -89,6 +89,29 @@ export class EnvelopeLayer {
       }
     }
 
+    // ---- Height-cap wireframe: what the shape rules still allow above the FAR stack ----
+    // (a whisper-light dashed prism; FAR stops the full plate first, a slimmer plan can climb here)
+    const caps = envelope.capOutlines ?? [];
+    if (caps.length && !focusRule) {
+      const wire: Array<[THREE.Vector3, THREE.Vector3]> = [];
+      for (const c of caps) wire.push(...multiPolygonContourSegments(c.area, focus, c.z));
+      const top = caps[caps.length - 1];
+      const base = envelope.fullAtM;
+      for (const poly of top.area) {
+        for (const [x, y] of poly.outer) {
+          wire.push([new THREE.Vector3(x - focus.x, base, -(y - focus.y)), new THREE.Vector3(x - focus.x, top.z, -(y - focus.y))]);
+        }
+      }
+      const g = lineSegmentsGeometry(wire);
+      if (g) {
+        const l = new THREE.LineSegments(g, materials.capWire);
+        l.computeLineDistances();
+        l.renderOrder = 4;
+        l.name = 'cap-wire';
+        this.meshGroup.add(l);
+      }
+    }
+
     // ---- Cutaways: hatched bands, focus rule strong ---------------------
     const hasFocus = !!focusRule && result.cutaways.some((k) => k.ruleId === focusRule);
     for (const c of result.cutaways) {

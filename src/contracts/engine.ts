@@ -109,6 +109,8 @@ export interface Envelope {
   maxGfaPractical: number;
   floors: number;
   waterfall: WaterfallStep[];
+  /** Outlines between the FAR-filled stack and the legal height ceiling (high-rise), for a wireframe. */
+  capOutlines?: { z: number; area: MultiPolygon }[];
 }
 
 /** Volume removed by one rule, for the red hatched cutaways. */
@@ -269,12 +271,60 @@ export interface EngineResult {
 
 // ---------- Worker protocol ----------
 
-export type WorkerRequest = { type: 'solve'; input: EngineInput };
+// ---------- Live massing tuner ----------
+
+export interface TuneParams {
+  /** Upper (use) floors of the main building. */
+  floors: number;
+  /** Shaft plate as % of the full envelope plate (35–100). */
+  slimPct: number;
+}
+
+/** Live tuner ranges: slimness as % of the full envelope plate, floors past the legal stack. */
+export const TUNE_SLIM_MIN = 35;
+export const TUNE_SLIM_MAX = 100;
+export const TUNE_FLOORS_OVER = 6;
+
+export interface TuneBase {
+  floors: number;
+  slimPct: number;
+  /** Slimness only applies to single-building schemes. */
+  slimmable: boolean;
+}
+
+export interface TuneViolation {
+  footprint: Polygon;
+  z0: number;
+  z1: number;
+  ruleId: 'height-plane' | 'far' | 'regime';
+}
+
+export interface TuneOut {
+  concept: Concept;
+  base: TuneBase;
+  params: TuneParams;
+  /** Upper floors the envelope (2:1 plane, FAR, regime) allows at this slimness. */
+  legalFloors: number;
+  /** False when params equal the generated concept (the concept is returned untouched). */
+  changed: boolean;
+  violations: TuneViolation[];
+}
+
+export interface TuneRequest {
+  seq: number;
+  input: EngineInput;
+  concept: Concept;
+  /** null = the generated concept's own parameters (snap to legal). */
+  params: TuneParams | null;
+}
+
+export type WorkerRequest = { type: 'solve'; input: EngineInput } | { type: 'tune'; req: TuneRequest };
 
 export type WorkerResponse =
   | { type: 'envelope'; rev: number; result: EngineResult } // concepts === null
   | { type: 'concepts'; rev: number; concepts: Concept[]; checks: CheckResult[]; timingsMs: Record<string, number> }
-  | { type: 'error'; rev: number; message: string };
+  | { type: 'error'; rev: number; message: string }
+  | { type: 'tuned'; seq: number; out: TuneOut; check: CheckResult; ms: number };
 
 // ---------- Checker ----------
 

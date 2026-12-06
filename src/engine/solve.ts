@@ -13,6 +13,7 @@ import { farCapM2, roadSetback, bcOpenSpacePct, MR33 } from '../law/numbers';
 import { guardPlot, mapEdgesToInput } from './guard';
 import { buildContext, solveRegime, accessCheck, cutaways, type RoadEdgeIn, type EnvelopeOut, type EnvelopeContext } from './envelope';
 import { runRecipes, type RecipeEnv } from './recipes';
+import { tuneConcept, type TuneOut, type TuneParams } from './tune';
 
 interface Prepared {
   ctx: EnvelopeContext;
@@ -134,7 +135,7 @@ export function solveEnvelope(input: EngineInput): EngineResult {
  * edge tag carries that ring's index, taken from the engine's resolved road edges. Passing the raw
  * `input.site` with `result.plot` mislabels edges whenever guardPlot merged, dropped or reversed vertices.
  */
-export function guardedSite(input: EngineInput, result: EngineResult): SiteContext {
+export function guardedSite(input: EngineInput, result: Pick<EngineResult, 'plot' | 'roadEdges'>): SiteContext {
   const ring = result.plot;
   if (!ring?.length) return input.site;
   const edges: EdgeTag[] = ring.map((_, j) => {
@@ -147,14 +148,34 @@ export function guardedSite(input: EngineInput, result: EngineResult): SiteConte
   return { ...input.site, plot: ring, edges };
 }
 
+function recipeEnv(input: EngineInput, p: Prepared): RecipeEnv {
+  return {
+    ctx: p.ctx, type: input.buildingType, s: input.settings, farTotal: p.far.total, hrGfaCap: p.access.gfaCapM2 ?? Infinity, ord: p.ord, hr: p.hr, access: p.access,
+    stationM: input.site.nearestStation?.distM ?? null,
+  };
+}
+
+/**
+ * Re-stack a generated concept for the live tuner. Uses the cached envelope context, and returns
+ * what the independent checker needs alongside the tuned concept.
+ */
+export function tuneFor(input: EngineInput, base: Concept, params: TuneParams | null): {
+  out: TuneOut;
+  checkInput: { plot: EngineResult['plot']; plotAreaM2: number; roadEdges: EngineResult['roadEdges']; site: SiteContext; farCapM2: number };
+} | null {
+  const g = guardPlot(input.plot);
+  if (!g.ok) return null;
+  const p = prepare(input, g.ring, []);
+  const out = tuneConcept(recipeEnv(input, p), base, params);
+  const res = { plot: g.ring, roadEdges: p.ctx.roadEdges };
+  return { out, checkInput: { plot: g.ring, plotAreaM2: p.ctx.plotAreaM2, roadEdges: p.ctx.roadEdges, site: guardedSite(input, res), farCapM2: p.far.total } };
+}
+
 export function solveConcepts(input: EngineInput, result: EngineResult): Concept[] {
   if (result.status === 'invalid') return [];
   const g = guardPlot(input.plot);
   const p = prepare(input, g.ring, []);
-  const env: RecipeEnv = {
-    ctx: p.ctx, type: input.buildingType, s: input.settings, farTotal: p.far.total, hrGfaCap: p.access.gfaCapM2 ?? Infinity, ord: p.ord, hr: p.hr, access: p.access,
-    stationM: input.site.nearestStation?.distM ?? null,
-  };
+  const env = recipeEnv(input, p);
   try {
     return runRecipes(env);
   } catch (e) {

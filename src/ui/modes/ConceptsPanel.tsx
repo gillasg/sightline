@@ -1,4 +1,5 @@
-import type { AreaSchedule, CheckResult, Concept, Mismatch } from '../../contracts/engine';
+import { useState } from 'react';
+import { TUNE_FLOORS_OVER, TUNE_SLIM_MAX, TUNE_SLIM_MIN, type AreaSchedule, type CheckResult, type Concept, type Mismatch } from '../../contracts/engine';
 import { useApp } from '../../app/store';
 import { Section } from '../../app/Section';
 import { RULE_BY_ID } from '../../law/rules';
@@ -35,6 +36,17 @@ const SPLIT_COLOR: Record<string, string> = {
   plant: '#BDB6AA',
 };
 
+/** Who each scheme suits, in a few words (a trade-off, not a recommendation). */
+const BEST_FOR: Partial<Record<Concept['id'], string>> = {
+  tower: 'Maximum sellable area',
+  'tower-slim': 'Views, daylight and a premium per m²',
+  'lowrise-block': 'A simpler ordinary-building path',
+  'lowrise-cluster': 'Phased build, shared open ground',
+  courtyard: 'Quiet, daylit units around a garden',
+  'shophouse-row': 'Small owner-occupiers, street retail',
+  'retail-block': 'One large retail floor plate',
+};
+
 /** One plain-English line on what each scheme is, architecturally. */
 export function conceptTagline(c: Concept): string {
   const sch = c.schedule;
@@ -42,13 +54,13 @@ export function conceptTagline(c: Concept): string {
   const n = c.design?.buildings.length ?? 0;
   switch (c.id) {
     case 'tower':
-      return 'Max-yield stepped tower on a parking podium';
+      return 'Most floor area: a tower stepped back under the 2:1 plane, parking in the podium';
     case 'tower-slim':
-      return 'Slim shaft on a landscaped podium terrace';
+      return 'Smaller floors, more height and daylight, a garden on the podium roof';
     case 'lowrise-block':
-      return `Single ${fl}-floor block · stays under the high-rise rules`;
+      return `One ${fl}-floor block under 23 m · ordinary-building rules, no high-rise fire code`;
     case 'lowrise-cluster':
-      return `${n} ${fl}-floor blocks around open ground`;
+      return `${n} low ${fl}-floor blocks around shared open ground · each stays an ordinary building`;
     case 'courtyard':
       return /L-shaped/.test(c.reason ?? '') ? `${fl}-floor L-block around a corner garden` : `${fl}-floor U-block around a central garden`;
     case 'shophouse-row':
@@ -60,12 +72,19 @@ export function conceptTagline(c: Concept): string {
   }
 }
 
+/** The tuned check for a concept while the live tuner has changed it, else null. */
+function useLiveCheck(id: Concept['id']): { check: CheckResult; concept: Concept } | null {
+  const tuned = useApp((s) => s.tuned);
+  return tuned && tuned.out.changed && tuned.out.concept.id === id ? { check: tuned.check, concept: tuned.out.concept } : null;
+}
+
 function ConceptRow({ concept, selected }: { concept: Concept; selected: boolean }) {
   const checks = useApp((s) => s.checks);
   const unit = useApp((s) => s.settings.areaUnit);
   const selectConcept = useApp((s) => s.selectConcept);
-  const check = checkFor(checks, concept.id);
-  const schedule = concept.schedule!;
+  const live = useLiveCheck(concept.id);
+  const check = live?.check ?? checkFor(checks, concept.id);
+  const schedule = (live?.concept ?? concept).schedule!;
   const allPass = check ? check.pass === check.total : false;
 
   return (
@@ -83,8 +102,10 @@ function ConceptRow({ concept, selected }: { concept: Concept; selected: boolean
         <span
           className={cn(
             'num shrink-0 rounded-[2px] border px-1 text-[9px] leading-[15px]',
-            !check ? 'border-hairline text-ink-2' : allPass ? 'border-pass/50 text-pass' : 'border-fail/60 bg-fail/5 text-fail',
+            // a pass is the quiet default; bold brick is kept for a real (live) failure
+            !check ? 'border-hairline text-ink-2' : allPass ? 'border-hairline text-ink-2/80' : 'border-fail bg-fail font-medium text-panel',
           )}
+          data-testid={`badge-${concept.id}`}
         >
           {check ? `${allPass ? '✓' : '✗'} ${check.pass}/${check.total}` : 'checking'}
         </span>
@@ -166,10 +187,143 @@ function CheckLine({ row, def, onFocus, focused }: { row: CheckResult['rows'][nu
   );
 }
 
-function Checklist({ check, concept }: { check: CheckResult; concept: Concept }) {
+/** How far a failing check is past its limit, in its own unit ("exceeded by +3.2 m"). */
+export function overrun(r: CheckResult['rows'][number], unit: Parameters<typeof formatArea>[1]): { text: string; severity: number } | null {
+  if (r.status !== 'fail' || r.measured === null || r.limit === null) return null;
+  const over = r.op === '<=' || r.op === '<';
+  const d = over ? r.measured - r.limit : r.limit - r.measured;
+  if (!(d > 0)) return null;
+  const amount =
+    r.unit === 'm' ? formatLength(d) : r.unit === 'm2' ? formatArea(d, unit) : r.unit === '%' ? `${formatNumber(d, 1)} pts` : r.unit === 'ratio' ? formatNumber(d, 2) : `${formatNumber(Math.ceil(d))}${r.unit === 'spaces' ? ' spaces' : ''}`;
+  return { text: over ? `exceeded by +${amount}` : `short by ${amount}`, severity: d / Math.max(Math.abs(r.limit), 1e-6) };
+}
+
+function failHeadline(check: CheckResult, unit: Parameters<typeof formatArea>[1]): string {
+  let best: { title: string; text: string; sev: number } | null = null;
+  for (const r of check.rows) {
+    const o = overrun(r, unit);
+    const title = RULE_BY_ID[r.ruleId]?.title ?? r.ruleId;
+    if (o && (!best || o.severity > best.sev)) best = { title, text: o.text, sev: o.severity };
+  }
+  if (best) return `${best.title} ${best.text}`;
+  const first = check.rows.find((r) => r.status === 'fail');
+  return first ? RULE_BY_ID[first.ruleId]?.title ?? first.ruleId : '';
+}
+
+/**
+ * Live concept tuner (progressive disclosure: closed by default). Every slider move re-stacks
+ * the massing in the worker and the independent checker measures it; failing floors turn brick
+ * red in 3D and the header names the tightest overrun. "Snap to legal" restores the generated,
+ * fully passing scheme.
+ */
+function Tuner({ conceptId }: { conceptId: Concept['id'] }) {
+  const result = useApp((s) => s.result);
+  const tune = useApp((s) => s.tune);
+  const tuned = useApp((s) => s.tuned);
+  const requestTune = useApp((s) => s.requestTune);
+  const [open, setOpen] = useState(false);
+  const generated = result?.concepts?.find((c) => c.id === conceptId && c.status === 'ok') ?? null;
+  const out = tuned && tuned.out.concept.id === conceptId ? tuned.out : null;
+  if (!generated?.schedule) return null;
+  // the tuner counts floors above the podium; show whole-building storeys
+  const podium = out ? Math.max(0, generated.schedule.floors - out.base.floors) : 0;
+  const floors = tune?.floors ?? out?.base.floors ?? 0;
+  const slim = tune?.slimPct ?? out?.base.slimPct ?? TUNE_SLIM_MAX;
+  const maxFloors = out ? Math.max(out.base.floors, out.legalFloors) + TUNE_FLOORS_OVER : 1;
+  const set = (p: { floors?: number; slimPct?: number }) => {
+    if (!out) return;
+    requestTune({ floors: p.floors ?? floors, slimPct: p.slimPct ?? slim });
+  };
+  const failing = !!out?.changed && tuned!.check.pass < tuned!.check.total;
+  const over = out ? floors - out.legalFloors : 0;
+
+  return (
+    <details
+      className="group mb-1.5"
+      open={open}
+      onToggle={(e) => {
+        const o = e.currentTarget.open;
+        setOpen(o);
+        if (o && !out) requestTune(null);
+      }}
+    >
+      <summary className="sl-focus flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 text-[10px] text-ink-2 hover:text-ink lg:min-h-[24px] [&::-webkit-details-marker]:hidden">
+        <span aria-hidden="true" className="inline-block w-2 text-[9px] transition-transform group-open:rotate-90">›</span>
+        <span className="underline decoration-hairline underline-offset-2">Tune massing</span>
+        {out?.changed ? <span className="ml-auto text-[9px] text-ink-2">tuned · checked in {Math.max(1, Math.round(tuned!.ms))} ms</span> : null}
+      </summary>
+      {out ? (
+        <div className="mt-1.5 space-y-2.5 rounded-[2px] border border-hairline px-2.5 py-2">
+          <label className="block">
+            <span className="flex items-baseline justify-between text-[10px] text-ink">
+              <span>Storeys</span>
+              <span className={cn('num', over > 0 && 'font-medium text-fail')}>
+                {podium + floors}
+                <span className="font-normal text-ink-2"> · legal ≤ {podium + out.legalFloors}</span>
+              </span>
+            </span>
+            <input
+              type="range"
+              min={1}
+              max={maxFloors}
+              step={1}
+              value={floors}
+              onChange={(e) => set({ floors: Number(e.target.value) })}
+              aria-label="Storeys above the podium"
+              data-testid="tune-floors"
+              className="sl-range mt-1 w-full accent-ink"
+            />
+          </label>
+          {out.base.slimmable ? (
+            <label className="block">
+              <span className="flex items-baseline justify-between text-[10px] text-ink">
+                <span>Tower slimness</span>
+                <span className="num text-ink-2">{slim}% of the full plate</span>
+              </span>
+              <input
+                type="range"
+                min={TUNE_SLIM_MIN}
+                max={TUNE_SLIM_MAX}
+                step={1}
+                value={slim}
+                onChange={(e) => set({ slimPct: Number(e.target.value) })}
+                aria-label="Tower slimness, percent of the full envelope plate"
+                data-testid="tune-slim"
+                className="sl-range mt-1 w-full accent-ink"
+              />
+            </label>
+          ) : null}
+          <p className="text-[10px] leading-snug text-ink-2">
+            Envelope allows up to <span className="num text-ink">{podium + out.legalFloors}</span> storeys at this slimness.
+            {failing ? ' Floors in brick red break a rule.' : ''}
+          </p>
+          {out.changed ? (
+            <button
+              type="button"
+              onClick={() => requestTune(null)}
+              data-testid="snap-legal"
+              className={cn(
+                'sl-focus inline-flex min-h-[40px] items-center rounded-[2px] border px-2.5 text-[10px] lg:min-h-[26px]',
+                failing ? 'border-fail bg-panel font-medium text-fail hover:bg-fail/5' : 'border-hairline bg-panel text-ink hover:bg-card/40',
+              )}
+            >
+              Snap to legal
+            </button>
+          ) : null}
+        </div>
+      ) : open ? (
+        <p className="mt-1 text-[10px] text-ink-2">Measuring the envelope…</p>
+      ) : null}
+    </details>
+  );
+}
+
+function Checklist({ check, concept, live = false }: { check: CheckResult; concept: Concept; live?: boolean }) {
   const focusRule = useApp((s) => s.focusRule);
   const setFocusRule = useApp((s) => s.setFocusRule);
+  const unit = useApp((s) => s.settings.areaUnit);
   const rows = buildChecklist(check.rows);
+  const allSorted = [...rows.filter((r) => r.row.status === 'fail'), ...rows.filter((r) => r.row.status !== 'fail')];
   const fails = rows.filter((r) => r.row.status === 'fail');
   const allPass = fails.length === 0 && check.pass === check.total;
   // the key checks: failures first, then the passing checks closest to their limits
@@ -184,11 +338,12 @@ function Checklist({ check, concept }: { check: CheckResult; concept: Concept })
 
   return (
     <section>
-      <SectionTitle hint={concept.name}>Compliance check</SectionTitle>
+      <SectionTitle hint={live ? `${concept.name} · tuned` : concept.name}>Compliance check</SectionTitle>
       <div
+        data-testid="compliance-header"
         className={cn(
           'mb-1.5 rounded-[2px] border px-2 py-1.5 text-[11px] leading-snug',
-          allPass ? 'border-pass/40 bg-pass-tint/30 text-ink' : 'border-fail/50 bg-fail/5 text-fail',
+          allPass ? 'border-pass/40 bg-pass-tint/30 text-ink' : 'border-fail bg-fail/10 text-fail',
         )}
       >
         {allPass ? (
@@ -197,9 +352,13 @@ function Checklist({ check, concept }: { check: CheckResult; concept: Concept })
             {tight !== '—' ? <span className="text-ink-2"> · Tightest: {tight.replace(/ · (\d+%)$/, ' ($1)')}</span> : null}
           </>
         ) : (
-          <span className="font-medium">✗ {fails.length} of {check.total} {fails.length === 1 ? 'check fails' : 'checks fail'}</span>
+          <span className="font-medium">
+            ✗ {check.pass}/{check.total} · {failHeadline(check, unit)}
+            {fails.length > 1 ? <span className="font-normal"> · {fails.length} checks fail</span> : null}
+          </span>
         )}
       </div>
+      <Tuner key={concept.id} conceptId={concept.id} />
       {check.mismatches.length ? <div className="mb-1.5"><MismatchBanner mismatches={check.mismatches} /></div> : null}
       <div className="divide-y divide-hairline/70 rounded-[2px] border border-hairline">
         {key.map(({ row, def }) => (
@@ -208,7 +367,7 @@ function Checklist({ check, concept }: { check: CheckResult; concept: Concept })
       </div>
       <MoreDetails className="mt-1" label={`Show all ${check.total} checks`}>
         <div className="divide-y divide-hairline/70 rounded-[2px] border border-hairline">
-          {rows.map(({ row, def }) => (
+          {allSorted.map(({ row, def }) => (
             <CheckLine key={def.id} row={row} def={def} focused={focusRule === def.id} onFocus={() => setFocusRule(focusRule === def.id ? null : def.id)} />
           ))}
         </div>
@@ -374,6 +533,18 @@ export function CompareTable({ concepts, printable = false }: { concepts: Concep
           {row(`Net saleable`, (c) => formatArea(c.schedule!.netM2, unit), { flag: true, strong: true })}
           {row('Units / keys', (c) => formatUnits(c.schedule!.units, c.schedule!.unitsLabel))}
           {row('Height · storeys', (c) => `${formatLength(c.schedule!.heightM)} · ${formatNumber(c.schedule!.floors)}`)}
+          {row('Best for', (c) => <span className="font-sans text-[8px] leading-tight text-ink-2">{BEST_FOR[c.id] ?? '—'}</span>)}
+          {row('Regulatory path', (c, check) => {
+            const hr = c.design?.buildings.some((b) => b.regime === 'highrise');
+            const eia = check?.rows.find((r) => r.ruleId === 'eia');
+            const needs = !!eia && /EIA item/.test(eia.text);
+            return (
+              <span className="font-sans text-[8px] leading-tight">
+                <span className="text-ink">{hr ? 'High-rise · MR 33' : 'Ordinary · < 23 m, < 10,000 m²'}</span>
+                <span className="block text-ink-2" title={eia ? plain(eia.text) : undefined}>{eia ? (needs ? 'EIA required' : 'No EIA trigger') : '—'}</span>
+              </span>
+            );
+          })}
           {row('Checker', (_c, check) => (check ? <span className={check.pass === check.total ? 'text-pass' : 'text-fail'}>{check.pass}/{check.total} {check.pass === check.total ? 'PASS' : 'FAIL'}</span> : '—'), { strong: true })}
             </>
   );
@@ -464,6 +635,7 @@ export function ConceptsPanel() {
   const conceptView = useApp((s) => s.conceptView);
   const setConceptView = useApp((s) => s.setConceptView);
   const concepts = result.concepts;
+  const liveFor = useLiveCheck(selectedId ?? 'tower');
 
   if (!concepts) {
     return <EmptyHint>Concepts are still solving. The envelope in “What&apos;s allowed” is already usable.</EmptyHint>;
@@ -471,6 +643,7 @@ export function ConceptsPanel() {
 
   const selected = selectedId ? concepts.find((c) => c.id === selectedId) ?? null : null;
   const selectedCheck = selected ? checkFor(checks, selected.id) : null;
+  const live = liveFor;
 
   const fitted = concepts.filter((c) => c.status === 'ok' && c.schedule);
   const unfit = concepts.filter((c) => !(c.status === 'ok' && c.schedule));
@@ -528,7 +701,7 @@ export function ConceptsPanel() {
 
       {selected && selected.schedule ? (
         selectedCheck ? (
-          <Checklist check={selectedCheck} concept={selected} />
+          <Checklist check={live?.check ?? selectedCheck} concept={live?.concept ?? selected} live={!!live} />
         ) : (
           <EmptyHint>The checker is still measuring this concept.</EmptyHint>
         )
@@ -542,8 +715,8 @@ export function ConceptsPanel() {
 
       {selected && selected.schedule ? (
         <MoreDetails label="Floor-area split and area schedule">
-          <FarSplit schedule={selected.schedule} />
-          <AreaScheduleView schedule={selected.schedule} plotAreaM2={result.plotAreaM2} />
+          <FarSplit schedule={(live?.concept ?? selected).schedule!} />
+          <AreaScheduleView schedule={(live?.concept ?? selected).schedule!} plotAreaM2={result.plotAreaM2} />
         </MoreDetails>
       ) : null}
     </div>

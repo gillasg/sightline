@@ -25,6 +25,8 @@ import { RoadChips } from '../components/RoadChips';
 import { Chip, EmptyHint, KeyValue, ModeHeader, MoreDetails, SectionTitle } from '../components/Primitives';
 import { roadLabel } from '../../data/roadNames';
 import { useState } from 'react';
+import type { RuleId } from '../../contracts/rules';
+import { spotlightable } from '../../view3d/spotlightLayer';
 
 function RegimeColumn({
   regime,
@@ -156,8 +158,12 @@ function RuleList() {
   const setFocusRule = useApp((s) => s.setFocusRule);
   const rulesOff = useApp((s) => s.settings.rulesOff);
   const toggleRuleOff = useApp((s) => s.toggleRuleOff);
+  const setHoverRule = useApp((s) => s.setHoverRule);
   const unit = useApp((s) => s.settings.areaUnit);
   const rows = buildRuleRows(result.rules);
+  // hover or keyboard focus lights the rule up in 3D; leaving fades it out
+  const lit = (id: RuleId) => (spotlightable(id) ? () => setHoverRule(id) : undefined);
+  const unlit = () => setHoverRule(null);
   const costOf = (id: string) => result.cutaways.find((c) => c.ruleId === id)?.costM2 ?? null;
 
   const offCount = rulesOff.length;
@@ -189,6 +195,9 @@ function RuleList() {
           return (
             <div
               key={def.id}
+              data-rule={def.id}
+              onMouseEnter={lit(def.id)}
+              onMouseLeave={unlit}
               className={cn(
                 'rounded-[2px] border border-l-2 transition-colors',
                 isFocus ? 'border-fail/60 border-l-fail bg-fail-tint/25' : 'border-hairline border-l-transparent hover:bg-card/30',
@@ -200,6 +209,8 @@ function RuleList() {
                   type="button"
                   aria-pressed={isFocus}
                   onClick={() => setFocusRule(isFocus ? null : def.id)}
+                  onFocus={lit(def.id)}
+                  onBlur={unlit}
                   className="sl-focus min-w-0 flex-1 px-2 py-1.5 text-left"
                 >
                   <div className="flex items-center gap-1.5">

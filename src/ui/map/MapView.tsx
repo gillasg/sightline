@@ -7,6 +7,7 @@ import type { Ring, Vec2 } from '../../contracts/geometry';
 import { lonLatToWorld, worldToLonLat } from '../../contracts/frame';
 import { useApp } from '../../app/store';
 import { cn } from '../cn';
+import { MapSearch, type SearchHit } from './MapSearch';
 
 const EMPTY_LINE: Feature = {
   type: 'Feature',
@@ -213,6 +214,18 @@ export default function MapView() {
     return () => window.clearInterval(id);
   }, []);
 
+  const goTo = useCallback((h: SearchHit) => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (h.kind === 'station') {
+      map.flyTo({ center: worldToLonLat(h.min[0], h.min[1]), zoom: 17, duration: 700 });
+      return;
+    }
+    const b = new LngLatBounds(worldToLonLat(h.min[0], h.min[1]), worldToLonLat(h.min[0], h.min[1]));
+    b.extend(worldToLonLat(h.max[0], h.max[1]));
+    map.fitBounds(b, { padding: 72, maxZoom: 17.5, duration: 700 });
+  }, []);
+
   const cancel = useCallback(() => {
     setDrawing(false);
     setHint(null);
@@ -303,6 +316,11 @@ export default function MapView() {
       if (useApp.getState().presetId === 'custom') setDrawing(true);
     });
 
+    // expose the view centre for automated checks (no visual effect)
+    map.on('moveend', () => {
+      const c = map.getCenter();
+      containerRef.current?.setAttribute('data-center', `${c.lng.toFixed(5)},${c.lat.toFixed(5)}`);
+    });
     map.on('error', (event) => {
       if (map.loaded()) return;
       const message = event.error instanceof Error ? event.error.message : 'Map style or tiles failed to load.';
@@ -406,6 +424,7 @@ export default function MapView() {
             <ToolButton onClick={() => setView('3d')}>Back to 3D</ToolButton>
           </div>
         )}
+        <MapSearch onPick={goTo} />
       </div>
       <span className="pointer-events-none absolute bottom-2 left-3 z-[3] rounded-[2px] bg-panel/90 px-1.5 py-0.5 text-[8px] text-ink-2 max-lg:bottom-[120px]">
         © OpenFreeMap · OpenStreetMap (ODbL) · zones: BMA CPUD 2556

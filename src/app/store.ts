@@ -6,7 +6,7 @@
 import { create } from 'zustand';
 import type { Ring } from '../contracts/geometry';
 import type {
-  AreaUnit, BuildingType, CheckResult, Concept, ConceptKind, EdgeOverride, EngineResult, Regime, Settings,
+  AreaUnit, BuildingType, CheckResult, Concept, ConceptKind, EdgeOverride, EngineInput, EngineResult, Regime, Settings, TuneOut, TuneParams,
 } from '../contracts/engine';
 import type { Interpretations, RuleId } from '../contracts/rules';
 import type { PresetPlot } from '../contracts/site';
@@ -41,6 +41,25 @@ export interface ContextHeightCounts {
   recordedBma: number;
   /** Buildings whose height is estimated (levels × 3.2 m, or default). */
   estimated: number;
+}
+
+/** A context building clicked in 3D (redevelop it as the study plot). */
+export interface BuildingPick {
+  id: string;
+  footprint: Ring;
+  heightM: number;
+  storeys?: number;
+  source: 'bma' | 'osm';
+  estimated: boolean;
+  /** Canvas position of the click, CSS px. */
+  screen: [number, number];
+}
+
+export interface TunedState {
+  seq: number;
+  out: TuneOut;
+  check: CheckResult;
+  ms: number;
 }
 
 export interface AppState {
@@ -84,6 +103,12 @@ export interface AppState {
   checks: CheckResult[];
   /** Last refusal message (e.g. self-intersecting drag), cleared on next good edit. */
   flash: string | null;
+  /** Live tuner on the selected concept: requested parameters (null = as generated) and the checked result. */
+  tune: TuneParams | null;
+  tuned: TunedState | null;
+  /** Rule row under the pointer / keyboard focus in "What's allowed" (3D spotlight). */
+  hoverRule: RuleId | null;
+  buildingPick: BuildingPick | null;
 
   setPreset(id: PresetId): void;
   setPlot(plot: Ring, opts?: { commit?: boolean }): void;
@@ -115,6 +140,17 @@ export interface AppState {
   setSite(site: SiteContext): void;
   /** Push the current inputs to the engine worker. */
   solve(): void;
+  /** Re-stack the selected concept (null = as generated) and run the checker on it. */
+  requestTune(params: TuneParams | null): void;
+  resetTune(): void;
+  setHoverRule(r: RuleId | null): void;
+  setBuildingPick(b: BuildingPick | null): void;
+}
+
+let tuneSeq = 0;
+
+function engineInput(st: AppState): EngineInput {
+  return { rev: st.rev, plot: st.plot, site: { ...st.site, plot: st.plot }, buildingType: st.buildingType, settings: st.settings, overrides: st.overrides };
 }
 
 function bangkokToday(): SunState {
@@ -143,7 +179,8 @@ export const useApp = create<AppState>((set, get) => {
         const r = get().result;
         const sel = get().selectedConcept;
         const keep = get().conceptPicked && sel && concepts.some((c) => c.id === sel && c.status === 'ok') ? sel : flagship(concepts, checks);
-        set({ result: r ? { ...r, concepts } : r, checks, conceptsStale: false, selectedConcept: keep });
+        tuneSeq++;
+        set({ result: r ? { ...r, concepts } : r, checks, conceptsStale: false, selectedConcept: keep, tune: null, tuned: null });
       },
       onError(_rev, message) {
         set({ engineError: message });
@@ -151,12 +188,17 @@ export const useApp = create<AppState>((set, get) => {
       onBusy(busy) {
         set({ solving: busy });
       },
+      onTuned(seq, out, check, ms) {
+        if (seq !== tuneSeq) return; // superseded or reset
+        set({ tuned: { seq, out, check, ms } });
+      },
     });
     return bridge;
   };
   /** Bump revision and solve. */
   const bump = (patch: Partial<AppState>) => {
-    set({ ...patch, rev: get().rev + 1 });
+    tuneSeq++;
+    set({ tune: null, tuned: null, buildingPick: null, ...patch, rev: get().rev + 1 });
     get().solve();
   };
   /** Paint the preset's fixture frame (lazy chunk), then solve live. */
@@ -196,6 +238,10 @@ export const useApp = create<AppState>((set, get) => {
     selectedConcept: initial.result.concepts ? flagship(initial.result.concepts, initial.checks) : firstOk(initial.result),
     conceptPicked: false,
     focusRule: null,
+    tune: null,
+    tuned: null,
+    hoverRule: null,
+    buildingPick: null,
     referenceOpen: false,
     sun: bangkokToday(),
     sectionCut: 0.5,
@@ -216,7 +262,7 @@ export const useApp = create<AppState>((set, get) => {
       const st = get();
       const b = getBridge();
       if (!b) return;
-      b.solve({ rev: st.rev, plot: st.plot, site: { ...st.site, plot: st.plot }, buildingType: st.buildingType, settings: st.settings, overrides: st.overrides });
+      b.solve(engineInput(st));
     },
     setPreset(id) {
       set({ presetId: id, overrides: [], focusRule: null, conceptPicked: false });
@@ -258,7 +304,7 @@ export const useApp = create<AppState>((set, get) => {
       set({ settings: { ...get().settings, areaUnit: u } });
     },
     setMode(m) {
-      set({ mode: m });
+      set({ mode: m, hoverRule: null, buildingPick: null });
     },
     setView(v) {
       set({ view: v });
@@ -276,7 +322,27 @@ export const useApp = create<AppState>((set, get) => {
       set({ regimeView: r });
     },
     selectConcept(c) {
-      set({ selectedConcept: c, conceptPicked: c !== null });
+      tuneSeq++;
+      set({ selectedConcept: c, conceptPicked: c !== null, tune: null, tuned: null });
+    },
+    requestTune(params) {
+      const st = get();
+      const concept = st.result?.concepts?.find((c) => c.id === st.selectedConcept && c.status === 'ok');
+      const b = getBridge();
+      if (!concept || !b) return;
+      const seq = ++tuneSeq;
+      set({ tune: params });
+      b.tune({ seq, input: engineInput(st), concept, params });
+    },
+    resetTune() {
+      tuneSeq++;
+      set({ tune: null, tuned: null });
+    },
+    setHoverRule(r) {
+      if (get().hoverRule !== r) set({ hoverRule: r });
+    },
+    setBuildingPick(b) {
+      set({ buildingPick: b });
     },
     setFocusRule(r) {
       set({ focusRule: r });

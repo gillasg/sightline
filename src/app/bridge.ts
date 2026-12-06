@@ -5,7 +5,7 @@
  * - overrun: if a solve takes longer than OVERRUN_MS the worker is terminated
  *   and respawned, the last good result stays on screen ("recalculating…").
  */
-import type { EngineInput, EngineResult, Concept, CheckResult, WorkerResponse } from '../contracts/engine';
+import type { EngineInput, EngineResult, Concept, CheckResult, TuneOut, TuneRequest, WorkerResponse } from '../contracts/engine';
 
 const OVERRUN_MS = 6000;
 
@@ -14,6 +14,7 @@ export interface BridgeHandlers {
   onConcepts(rev: number, concepts: Concept[], checks: CheckResult[], timings: Record<string, number>): void;
   onError(rev: number, message: string): void;
   onBusy(busy: boolean): void;
+  onTuned?(seq: number, out: TuneOut, check: CheckResult, ms: number): void;
 }
 
 export class EngineBridge {
@@ -22,6 +23,10 @@ export class EngineBridge {
   private pending: EngineInput | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private lastRev = 0;
+  /** Live tuner: one request in flight, the newest waiting (slider ticks coalesce). */
+  private tuneInflight = false;
+  private tuneNext: TuneRequest | null = null;
+  private tuneSent: TuneRequest | null = null;
 
   constructor(private h: BridgeHandlers) {}
 
@@ -51,6 +56,12 @@ export class EngineBridge {
     this.inflight = input;
     this.h.onBusy(true);
     this.worker.postMessage({ type: 'solve', input });
+    // a tune that was lost with a dropped worker goes to the fresh one
+    if (!this.tuneInflight && this.tuneNext) {
+      const n = this.tuneNext;
+      this.tuneNext = null;
+      this.tune(n);
+    }
     if (this.timer) clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.h.onError(input.rev, 'Calculation took too long; showing the last result.');
@@ -60,6 +71,7 @@ export class EngineBridge {
 
   private restart() {
     this.worker?.terminate();
+    this.dropTune();
     this.worker = null;
     this.inflight = null;
     if (this.timer) clearTimeout(this.timer);
@@ -78,12 +90,46 @@ export class EngineBridge {
     else this.h.onBusy(false);
   }
 
+  tune(req: TuneRequest): void {
+    if (this.tuneInflight) {
+      this.tuneNext = req;
+      return;
+    }
+    if (!this.worker) this.worker = this.spawn();
+    this.tuneInflight = true;
+    this.tuneSent = req;
+    this.worker.postMessage({ type: 'tune', req });
+  }
+
+  /** The worker is being dropped: a tune it was running is re-sent to the next one. */
+  private dropTune() {
+    if (this.tuneInflight && this.tuneSent && !this.tuneNext) this.tuneNext = this.tuneSent;
+    this.tuneInflight = false;
+  }
+
+  private tuneDone() {
+    this.tuneInflight = false;
+    const n = this.tuneNext;
+    this.tuneNext = null;
+    if (n) this.tune(n);
+  }
+
   private receive(m: WorkerResponse) {
+    if (m.type === 'tuned') {
+      this.h.onTuned?.(m.seq, m.out, m.check, m.ms);
+      this.tuneDone();
+      return;
+    }
+    if (m.type === 'error' && m.rev === -1) {
+      this.tuneDone();
+      return;
+    }
     if (m.type === 'envelope') {
       if (m.rev >= this.lastRev) this.h.onEnvelope(m.result);
       // A newer input is waiting: skip this rev's concepts and move on.
       if (this.pending) {
         this.worker?.terminate();
+        this.dropTune();
         this.worker = null;
         this.next();
       }
@@ -102,6 +148,7 @@ export class EngineBridge {
 
   dispose() {
     this.worker?.terminate();
+    this.dropTune();
     this.worker = null;
   }
 }

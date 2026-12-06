@@ -41,7 +41,7 @@ export interface RecipeEnv {
 // ---------------------------------------------------------------------------
 // frames and small geometry
 // ---------------------------------------------------------------------------
-interface Axis {
+export interface Axis {
   u: Vec2; // along
   v: Vec2; // across (away from road)
 }
@@ -216,7 +216,7 @@ function hasSquare(p: P64, side: number): boolean {
 
 const useOf = (t: BuildingType): Use => (t === 'condo' ? 'residential' : t);
 
-function prismsOf(env: RecipeEnv, fp: P64, z0: number, z1: number, floors: number, use: Use): Prism[] {
+export function prismsOf(env: RecipeEnv, fp: P64, z0: number, z1: number, floors: number, use: Use): Prism[] {
   if (floors <= 0 || z1 <= z0) return [];
   return env.ctx.frame.multi(fp).map((footprint) => ({ footprint, z0, z1, floors, use, countsGfa: true }));
 }
@@ -358,7 +358,7 @@ export function schedule(env: RecipeEnv, d: Design): AreaSchedule {
   };
 }
 
-function concept(env: RecipeEnv, id: ConceptKind, name: string, d: Design | null, reason?: string): Concept {
+export function concept(env: RecipeEnv, id: ConceptKind, name: string, d: Design | null, reason?: string): Concept {
   if (!d || !d.buildings.length) {
     return { id, name, status: 'unavailable', reason: reason ?? 'Nothing fits', design: null, schedule: null, claims: { gfa: 0, heightM: 0, openSpaceM2: 0, parkingProvided: 0 } };
   }
@@ -703,7 +703,7 @@ function buildLow(env: RecipeEnv, blocksIn: LowBlock[], id: ConceptKind, name: s
 }
 
 /** A 10.2 m square inside plate p: tries the tower axis and each plate edge direction, centroid and core vertices. */
-function deckOn(env: RecipeEnv, p: P64, ax: { u: Vec2; v: Vec2 }): Ring | null {
+export function deckOn(env: RecipeEnv, p: P64, ax: { u: Vec2; v: Vec2 }): Ring | null {
   const f = env.ctx.frame;
   const cores = f.multi(offset(p, -(MR33.roofDeckM / 2 + 0.2), JoinType.Miter));
   if (!cores.length) return null;

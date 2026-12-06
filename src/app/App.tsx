@@ -59,6 +59,14 @@ export function App() {
   const setPlot = useApp((s) => s.setPlot);
   const setFlash = useApp((s) => s.setFlash);
   const setFocusRule = useApp((s) => s.setFocusRule);
+  const tunedState = useApp((s) => s.tuned);
+  const hoverRule = useApp((s) => s.hoverRule);
+  const setBuildingPick = useApp((s) => s.setBuildingPick);
+  // the live tuner replaces the selected massing only once it differs from the generated one
+  const tuned = useMemo(
+    () => (tunedState && tunedState.out.changed ? { concept: tunedState.out.concept, check: tunedState.check, violations: tunedState.out.violations } : null),
+    [tunedState],
+  );
 
   const [buildings, setBuildings] = useState<ContextBuilding[]>([]);
   const [water, setWater] = useState<Polygon[]>([]);
@@ -193,6 +201,23 @@ export function App() {
   const onPlotChange = useCallback((ring: Ring, o: { commit: boolean }) => setPlot(ring, o), [setPlot]);
   const onRefuse = useCallback((msg: string) => setFlash(msg), [setFlash]);
   const onRule = useCallback((r: RuleId) => setFocusRule(r), [setFocusRule]);
+  const onBuildingPick = useCallback(
+    (p: { building: ContextBuilding; screen: [number, number] } | null) =>
+      setBuildingPick(
+        p
+          ? {
+              id: p.building.id,
+              footprint: p.building.footprint,
+              heightM: p.building.height,
+              storeys: p.building.storeys,
+              source: p.building.source,
+              estimated: p.building.estimated,
+              screen: p.screen,
+            }
+          : null,
+      ),
+    [setBuildingPick],
+  );
 
   return (
     <AppShell
@@ -222,6 +247,9 @@ export function App() {
           onRefuse={onRefuse}
           onPinClick={onRule}
           onCutawayClick={onRule}
+          tuned={mode === 'concepts' ? tuned : null}
+          hoverRule={mode === 'allowed' ? hoverRule : null}
+          onBuildingPick={onBuildingPick}
           className="h-full w-full"
         />
       }

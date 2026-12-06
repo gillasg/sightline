@@ -11,7 +11,10 @@ building type (condo, hotel, office, retail). Sightline shows:
 - **What's allowed:** the legal envelope for both regimes (ordinary < 23 m and
   < 10,000 m², or high-rise), drawn as a sage volume. Each rule that removes
   space can be cut away in brick hatch with the area it costs (`−X m²`) and its
-  Thai clause.
+  Thai clause. Hovering (or keyboard-focusing) a rule row lights that rule up
+  in 3D: the 2:1 plane rising from the far ROW line, the setback or 6 m
+  clearance strip, the open ground ring, or the FAR fill line against a dashed
+  wireframe of the taller height cap a slimmer plan could still reach.
 - **Concepts:** up to five generated massing schemes per type, each re-measured
   by an independent checker (`15/15 PASS`):
   - *Sukhumvit Tower:* podium plus a stepped tower that fills the 2:1 wedge for
@@ -29,7 +32,20 @@ building type (condo, hotel, office, retail). Sightline shows:
   every retail case get 3. You can compare the schemes side by side: GFA, net
   saleable area at an editable (ochre, assumed) efficiency, units, height and
   checker score up front, then the GFA limit, FAR, parking and tightest check
-  under "More details".
+  under "More details". The compare view also gives "Best for" and the
+  regulatory path (high-rise under MR 33 or an ordinary building, and whether
+  the checker's numbers trigger an EIA under the MoNRE 2566 annex).
+- **Tune massing:** a collapsed tuner inside the selected concept. It has a
+  storeys slider (up to 6 past the legal stack) and a tower-slimness slider
+  (35–100% of the full plate). Each move re-stacks the massing in the worker
+  and the independent checker measures it again. Floors that break a rule turn
+  translucent brick red in 3D, the compliance header names the tightest overrun
+  (for example "Height plane exceeded by +10.7 m"), and "Snap to legal"
+  restores the generated, fully passing scheme.
+- **Redevelop a neighbour:** click any existing building in 3D to see its
+  recorded height and size, then "Use as study plot" turns its cleaned footprint
+  into the plot and solves it live. The 2D map has a search over the 61 baked
+  rail stations and every named road.
 - **The sightline section:** a live 2D cut A–A′ showing the 2:1 height plane
   from the far ROW line. A slider moves the cut across the frontage, and the
   same cut is drawn on the 3D site.
@@ -148,7 +164,7 @@ a real-device figure.
 
 | Metric | Value |
 |---|---|
-| Main JS bundle | 1,099 kB, **299 kB gzip** |
+| Main JS bundle | 1,120 kB, **303 kB gzip** |
 | Engine worker | 189 kB, 55 kB gzip |
 | 2D map (MapLibre, lazy chunk) | 298 kB gzip, loaded only when opened |
 | Preset fixtures (lazy, first frame) | 10–17 kB gzip each |
@@ -157,6 +173,8 @@ a real-device figure.
 | First 3D frame with envelope (live, software GL) | 3.5 s / 5.3 s |
 | Envelope solve (Node, median of 15) | 2.7–21 ms per preset |
 | Concept generation, all recipes (Node, median of 15, in a Web Worker) | 13–307 ms per preset |
+| Live tuner re-stack (Node, Soi 22 condo) | 2–15 ms per move |
+| Independent re-check of a tuned scheme (Node) | 10–56 ms (more stepped floors cost more) |
 | Orbit frame rate, 1440×900 at DPR 1 (software GL) | 11–12 fps |
 | Orbit frame rate, 390×844 at DPR 2 (software GL) | 12–13 fps |
 
@@ -164,10 +182,12 @@ GPU frame rate on real desktop and mobile devices has not been measured.
 
 ## Tests
 
-- **119 tests across 18 files** (Vitest): law numbers, envelope, resolver,
-  tiles, road names, formatting, UI registry, sun helpers, an app smoke test and
-  a regression test that road tags stay on the right edge when the plot guard
-  merges, drops or re-winds vertices.
+- **136 tests across 20 files** (Vitest): law numbers, envelope, resolver,
+  tiles, road names, formatting, UI registry, sun helpers, an app smoke test, a
+  regression test that road tags stay on the right edge when the plot guard
+  merges, drops or re-winds vertices, the live tuner (untouched at its own
+  parameters, red failing floors past the legal stack, snap to legal) and
+  building picking, footprint cleanup and map search.
 - **Golden checker cases** (D1–D6) with hand-worked expected values.
 - **Fuzz:** 200 random plots (convex, concave, star, sliver, tiny and very large)
   across all four building types gave 480 designs (all seven recipes, including

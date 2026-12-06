@@ -33,12 +33,17 @@ import { RoadEdgeLayer } from './roadEdgeLayer';
 import { SectionLayer, type SectionCut3D } from './sectionLayer';
 import { SiteExtrasLayer, type StationPin } from './siteExtrasLayer';
 import { nearestHandle, HANDLE_HIT_RADIUS_PX } from './handles';
+import { SpotlightLayer } from './spotlightLayer';
+import { pickBuilding } from './pick';
+import type { TunedView } from './conceptLayer';
 
 export interface ViewerOptions {
   onPlotChange(ring: Ring, o: { commit: boolean }): void;
   onRefuse(msg: string): void;
   onPinClick?(ruleId: RuleId): void;
   onCutawayClick?(ruleId: RuleId): void;
+  /** A clean click on a context building (null: a click on empty ground). */
+  onBuildingPick?(pick: { building: ContextBuilding; screen: [number, number] } | null): void;
 }
 
 export interface ViewerView {
@@ -71,6 +76,10 @@ export interface Viewer {
   setSiteExtras(water: Polygon[], stations: StationPin[], centre: Vec2 | null): void;
   /** One-shot camera preset: iso (axonometric-style three-quarter), street (eye level from the frontage), top (plan). */
   setViewPreset(kind: 'iso' | 'street' | 'top'): void;
+  /** Live tuner result for the selected concept (red violating floors), or null. */
+  setTuned(t: TunedView | null): void;
+  /** Light up one rule's constraint in 3D (null fades it out). */
+  setSpotlight(rule: RuleId | null): void;
   stats(): ViewerStats;
   dispose(): void;
 }
@@ -141,6 +150,8 @@ class ViewerImpl implements Viewer {
   private extrasData: { water: Polygon[]; stations: StationPin[]; centre: Vec2 | null } = { water: [], stations: [], centre: null };
   private envelopeLayer = new EnvelopeLayer();
   private conceptLayer = new ConceptLayer();
+  private spotlight = new SpotlightLayer(this.materials);
+  private tuned: TunedView | null = null;
   private plotLayer: PlotLayer;
 
   private sunLight: THREE.DirectionalLight;
@@ -299,6 +310,7 @@ class ViewerImpl implements Viewer {
       this.envelopeLayer.group,
       this.conceptLayer.group,
       this.plotLayer.group,
+      this.spotlight.group,
     );
     this.conceptLayer.group.visible = false;
 
@@ -447,6 +459,7 @@ class ViewerImpl implements Viewer {
     }
     this.rebuildEnvelope();
     this.rebuildConcepts();
+    this.spotlight.refresh(result, this.view.regime, this.focus);
     this.refreshLabels();
     if (this.framed && !this.userMoved && this.view.mode === 'concepts') this.frame();
     this.invalidate();
@@ -469,6 +482,8 @@ class ViewerImpl implements Viewer {
     const remass =
       prev.selectedConcept !== v.selectedConcept || prev.mode !== v.mode || prev.regime !== v.regime;
     if (relayout) this.rebuildEnvelope();
+    if (v.mode !== 'allowed') this.spotlight.set(null, this.result, v.regime, this.focus);
+    else if (prev.regime !== v.regime) this.spotlight.refresh(this.result, v.regime, this.focus);
     if (remass) this.rebuildConcepts();
     this.envelopeLayer.setVisible(v.mode === 'allowed');
     this.conceptLayer.setVisible(v.mode === 'concepts');
@@ -479,6 +494,21 @@ class ViewerImpl implements Viewer {
     }
     this.refreshLabels();
     this.invalidate();
+  }
+
+  setTuned(t: TunedView | null): void {
+    if (this.disposed || t === this.tuned) return;
+    this.tuned = t;
+    this.rebuildConcepts();
+    this.refreshLabels();
+    this.invalidate();
+  }
+
+  setSpotlight(rule: RuleId | null): void {
+    if (this.disposed) return;
+    // only the What's-allowed view carries the envelope the rules are drawn against
+    const r = this.view.mode === 'allowed' ? rule : null;
+    if (this.spotlight.set(r, this.result, this.view.regime, this.focus)) this.dirty = true;
   }
 
   setSun(date: Date): void {
@@ -804,6 +834,7 @@ class ViewerImpl implements Viewer {
       this.view.selectedConcept,
       this.focus,
       this.materials,
+      this.tuned,
     );
     this.conceptLayer.setVisible(this.view.mode === 'concepts');
   }
@@ -866,6 +897,9 @@ class ViewerImpl implements Viewer {
       this.plotLayer.clearFlash();
       this.invalidate();
     }
+
+    // the rule spotlight fades on its own clock; it never casts shadows, so only a redraw
+    if (this.spotlight.step(performance.now())) this.dirty = true;
 
     const moved = this.controls.update();
     if (!this.dirty && !moved) return;
@@ -1071,13 +1105,38 @@ class ViewerImpl implements Viewer {
     this.raycaster.setFromCamera(this.ndc(e), camera);
     const targets =
       this.view.mode === 'concepts' ? this.conceptLayer.pinMeshes : this.envelopeLayer.cutawayMeshes();
-    if (targets.length === 0) return;
-    const hits = this.raycaster.intersectObjects(targets, false);
-    if (hits.length === 0) return;
-    const ruleId = hits[0].object.userData.ruleId as RuleId | undefined;
-    if (!ruleId) return;
-    if (this.view.mode === 'concepts') this.opts.onPinClick?.(ruleId);
-    else this.opts.onCutawayClick?.(ruleId);
+    const hits = targets.length ? this.raycaster.intersectObjects(targets, false) : [];
+    const ruleId = hits[0]?.object.userData.ruleId as RuleId | undefined;
+    if (ruleId) {
+      if (this.view.mode === 'concepts') this.opts.onPinClick?.(ruleId);
+      else this.opts.onCutawayClick?.(ruleId);
+      return;
+    }
+    this.pickBuildingAt(e);
+  }
+
+  /**
+   * A clean click on an existing context building opens its card; the study massing and
+   * envelope occlude what is behind them, and a click on open ground dismisses the card.
+   */
+  private pickBuildingAt(e: PointerEvent): void {
+    if (!this.opts.onBuildingPick) return;
+    const occluders: THREE.Object3D[] = [];
+    if (this.context) occluders.push(this.context.group);
+    if (this.conceptLayer.group.visible) occluders.push(this.conceptLayer.group);
+    if (this.envelopeLayer.group.visible) occluders.push(this.envelopeLayer.group);
+    const hits = this.raycaster
+      .intersectObjects(occluders, true)
+      .filter((h) => (h.object as THREE.Mesh).isMesh && h.object.visible);
+    const first = hits[0];
+    if (!first || first.object.name !== 'context-buildings') {
+      this.opts.onBuildingPick(null);
+      return;
+    }
+    const p = first.point;
+    const world: Vec2 = [p.x + this.focus.x, -p.z + this.focus.y];
+    const building = pickBuilding(this.buildings, world, p.y, this.ghostIds);
+    this.opts.onBuildingPick(building ? { building, screen: this.cssPoint(e) } : null);
   }
 
   private cancelDrag(revert: boolean): void {
@@ -1120,6 +1179,7 @@ class ViewerImpl implements Viewer {
     this.ghostLayer.dispose();
     this.envelopeLayer.dispose();
     this.conceptLayer.dispose();
+    this.spotlight.dispose();
     this.plotLayer.dispose();
     this.scene.traverse((o) => {
       const mesh = o as THREE.Mesh;
